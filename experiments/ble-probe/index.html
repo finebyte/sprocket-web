@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sprocket 200 BLE probe v0.5</title>
+<style>body{font:16px system-ui;max-width:760px;margin:3rem auto;padding:0 1rem;line-height:1.5}button{font:inherit;padding:.7rem 1rem;margin:.3rem}pre{white-space:pre-wrap;background:#eee;color:#222;padding:1rem;border-radius:8px}</style></head>
+<body><h1>Sprocket 200 BLE probe v0.5</h1><p>Switch on the printer, close the HP app and any other probe tabs. Select your Sprocket in the Bluetooth chooser. This uses Bluetooth Low Energy rather than the macOS serial port. No print or persistent settings commands are sent.</p>
+<button id="connect">Connect via BLE and read status</button><button id="disconnect" disabled>Disconnect</button><button id="copy">Copy diagnostic log</button><p><a href="../connection-probe/">Original serial probe</a></p><pre id="log" aria-live="polite"></pre>
+<script type="module">
+const SERVICE='6822d239-7b61-4718-bdc1-189221946209';
+const TX='6822d239-7b61-4718-bdc1-de55b3f9051e';
+const RX='6822d239-7b61-4718-bdc1-772fa9983658';
+const byId=id=>document.getElementById(id), connect=byId('connect'), disconnect=byId('disconnect'), output=byId('log');
+const log=t=>{output.textContent+=new Date().toISOString()+' '+t+'\n';};
+const hex=n=>'0x'+n.toString(16).padStart(2,'0');
+let active=null;
+function bounded(p,ms,stage){let timer;return Promise.race([p,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error(stage+' timeout')),ms);})]).finally(()=>clearTimeout(timer));}
+byId('copy').onclick=async()=>{try{await navigator.clipboard.writeText(output.textContent);}catch{log('Copy manually from the log.');}};
+disconnect.onclick=()=>{if(active){active.cancelled=true;active.pending?.reject(Error('Cancelled'));active.device?.gatt.disconnect();}};
+connect.onclick=async()=>{
+ if(active)return;
+ output.textContent='';
+ if(!navigator.bluetooth){log('Web Bluetooth unavailable. Use desktop Chrome over HTTPS.');return;}
+ const s={cancelled:false,pending:null};active=s;connect.disabled=true;disconnect.disabled=false;
+ let stage='chooser';
+ const check=()=>{if(s.cancelled)throw Error('Cancelled');};
+ const onDisconnect=()=>{log('GATT disconnected');s.pending?.reject(Error('GATT disconnected'));};
+ const onNotify=e=>{
+  const v=e.target.value;
+  const b=new Uint8Array(v.buffer,v.byteOffset,v.byteLength);
+  log('RX BLE notification: '+b.length+' bytes; header '+(b.length?hex(b[0]):'empty'));
+  if(!s.pending)return;
+  if(b.length===1&&b[0]===0)return;
+  // All three probe responses fit into one minimum ATT payload. Stop on unexpected fragmentation.
+  if(b.length<2||b[0]!==0x81){s.pending.reject(Error('Unexpected BLE frame; probe supports single-frame responses only'));return;}
+  const body=b.slice(1);
+  log('RX command '+hex(body[0])+', length '+body.length);
+  if(body[0]===1){s.pending.reject(Error('Printer rejected command'+(body.length===3?' '+hex(body[1])+' with code '+hex(body[2]):'')));return;}
+  if(body[0]!==s.pending.expected){s.pending.reject(Error('Unexpected response command'));return;}
+  s.pending.resolve(body);
+ };
+ async function request(bytes,expected){
+  check();
+  if(s.pending)throw Error('Request already active');
+  let resolve,reject;
+  const reply=new Promise((res,rej)=>{resolve=res;reject=rej;});
+  s.pending={resolve,reject,expected};
+  const frame=Uint8Array.of(0x81,...bytes);
+  log('TX '+hex(bytes[0])+' ('+frame.length+' BLE bytes)');
+  try{
+   const exchange=Promise.all([s.tx.writeValueWithResponse(frame).then(()=>log('GATT write acknowledged')),reply]);
+   const [,body]=await bounded(exchange,12000,'command '+hex(bytes[0]));
+   check();return body;
+  }finally{s.pending=null;}
+ }
+ try{
+  s.device=await navigator.bluetooth.requestDevice({filters:[{services:[SERVICE]},{namePrefix:'HP Sprocket 200'}],optionalServices:[SERVICE]});
+  check();log('BLE device selected');
+  s.device.addEventListener('gattserverdisconnected',onDisconnect);
+  stage='GATT connect';
+  const connection=s.device.gatt.connect();
+  connection.then(()=>{if(s.cancelled)s.device.gatt.disconnect();},()=>{});
+  const server=await bounded(connection,20000,stage);check();log('GATT connected');
+  stage='service discovery';
+  const service=await bounded(server.getPrimaryService(SERVICE),12000,stage);check();log('Sprocket service found');
+  s.tx=await bounded(service.getCharacteristic(TX),12000,'TX discovery');check();
+  s.rx=await bounded(service.getCharacteristic(RX),12000,'RX discovery');check();
+  if(!s.tx.properties.write)throw Error('Write-with-response unsupported');
+  s.rx.addEventListener('characteristicvaluechanged',onNotify);
+  stage='subscribe';
+  await bounded(s.rx.startNotifications(),12000,stage);check();log('Notifications subscribed');
+  stage='IF_CONFIG';
+  const cfg=await request([0x0a,0x01,0x00],0x0b);
+  if(![4,5].includes(cfg.length))throw Error('Unexpected BLE configuration length '+cfg.length);
+  // Upstream reports both 4-byte layout and a 5-byte variant. Do not assume MTU field layout on the latter.
+  log('BLE interface configured; response payload '+Array.from(cfg.slice(1),hex).join(' '));
+  stage='CONN_SETUP';
+  const setup=await request([0x24,0x00,0x10],0x25);
+  if(![3,4].includes(setup.length))throw Error('Unexpected setup length '+setup.length);
+  const max=setup[1]+256*setup[2];if(max<3)throw Error('Invalid negotiated size');
+  log('Negotiated target message size: '+max+' bytes');
+  stage='RD_STATUS battery';
+  const battery=await request([0x08,0x03],0x09);
+  if(battery.length!==3||battery[1]!==3||battery[2]>100)throw Error('Unexpected battery response shape');
+  log('Battery: '+battery[2]+'%');
+  log('BLE battery status read succeeded. Verify against HP app and repeat connection.');
+ }catch(e){log(stage+': '+(e.name||'Error')+': '+String(e.message).replace(/(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}/gi,'[redacted address]'));}
+ finally{
+  s.cancelled=true;s.pending=null;
+  s.rx?.removeEventListener('characteristicvaluechanged',onNotify);
+  s.device?.removeEventListener('gattserverdisconnected',onDisconnect);
+  if(s.device?.gatt.connected){s.device.gatt.disconnect();log('GATT closed');}
+  active=null;connect.disabled=false;disconnect.disabled=true;
+ }
+};
+</script></body></html>
