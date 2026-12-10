@@ -52,7 +52,7 @@ function sync(){
  $('emptyChoose').hidden=!photoMode;controls();
 }
 async function render(){
- const n=++renderVersion;encoded=null;controls();
+ clearTimeout(renderTimer);const n=++renderVersion;encoded=null;controls();
  if(s.kind==='photo'&&!items[0].file){$('preview').hidden=true;$('empty').hidden=false;$('imageInfo').textContent='Drop, paste or choose a photo. No connection needed.';return;}
  $('imageInfo').textContent='Preparing preview…';
  try{const out=await renderSheet(items,s,cal());if(n!==renderVersion)return;
@@ -71,7 +71,8 @@ document.addEventListener('paste',e=>{if(busy||/INPUT|TEXTAREA|SELECT/.test(docu
 for(const b of document.querySelectorAll('[data-kind]'))b.onclick=()=>change(()=>{s.kind=b.dataset.kind;slot=0;if(s.kind==='collage'&&s.count===1)s.count=2;});
 for(const b of document.querySelectorAll('[data-border]'))b.onclick=()=>change(()=>{s.border=Number(b.dataset.border);});
 for(const k of ['count','border','gap','labelW','labelH','captionSize'])$(k).onchange=()=>{const n=Number($(k).value);change(()=>{s[k]=n;if(k==='count')slot=Math.min(slot,n-1);});};
-for(const k of ['labelText','labelColor','qrText','caption','captionPosition','captionColor'])$(k).onchange=()=>{const v=$(k).value;change(()=>{s[k]=v;});};
+for(const k of ['labelColor','captionPosition','captionColor'])$(k).onchange=()=>{const v=$(k).value;change(()=>{s[k]=v;});};
+for(const k of ['labelText','qrText','caption']){let editing=false;$(k).oninput=()=>{if(busy)return;if(!editing){checkpoint();editing=true;}s[k]=$(k).value;scheduleRender();};$(k).onblur=()=>{editing=false;};}
 for(const k of ['border','gap'])$(k).oninput=()=>{$(k+'Value').textContent=$(k).value+' mm';};
 function edit(fn){if(!items[slot]?.file||!['photo','collage'].includes(s.kind))return;change(()=>fn(items[slot].edit));}
 $('fit').onclick=()=>change(()=>{s.mode='fit';});$('fill').onclick=()=>change(()=>{s.mode='fill';});
@@ -142,12 +143,12 @@ async function resolve(outcome){
  $('resolveConfirm').checked=false;$('resolveGo').disabled=true;
  if(await dialog('resolveDialog')!=='resolve'||!$('resolveConfirm').checked)return;
  await locked(async p=>{if(prev.meta&&device.id!==prev.meta.printerId)throw Error('Select the same printer used for the previous job.');
-  const st=await p.inspect();displayStatus(st);resolveJob(store,{printerId:device.id,printerName:device.name,ready:isReady(st),confirmed:true,outcome,legacyConfirmed:legacy});result('Previous print recorded. Ready for a future print.');});
+  const st=await p.inspect();displayStatus(st);const latest=attempt();if(latest?.state!==prev.state||latest?.meta?.id!==prev.meta?.id)throw Error('Previous attempt changed in another tab. Check again.');resolveJob(store,{printerId:device.id,printerName:device.name,ready:isReady(st),confirmed:true,outcome,legacyConfirmed:legacy});result('Previous print recorded. Ready for a future print.');});
 }
 $('resolveConfirm').onchange=()=>$('resolveGo').disabled=!$('resolveConfirm').checked;$('printed').onclick=()=>resolve('printed');$('notPrinted').onclick=()=>resolve('not-printed');
 $('historyOpen').onclick=()=>{const el=$('historyEntries');el.replaceChildren();try{const h=history(store),count=h.filter(x=>x.outcome==='printed').length;$('historyCount').textContent=count+' confirmed printed · '+h.length+' resolved attempts (last 200).';for(const j of h){const row=document.createElement('div');row.className='historyEntry';const a=document.createElement('p'),b=document.createElement('small');a.textContent=j.kind+' · '+(j.outcome==='printed'?'Printed':'Not printed')+' · '+(j.outcome==='printed'?'1 confirmed sheet':'No confirmed sheet');b.textContent=new Date(j.at).toLocaleString()+' · '+j.printerName;row.append(a,b);el.append(row);}}catch(e){$('historyCount').textContent=errorText(e);}$('historyDialog').showModal();};
 $('copy').onclick=async()=>{try{await navigator.clipboard.writeText($('log').textContent);result('Log copied.');}catch{result('Copy the log manually.');}};
-window.addEventListener('storage',e=>{if(e.key===KEY||e.key?.startsWith('sprocket-web:')){controls();}});
+window.addEventListener('storage',e=>{if(e.key===KEY||e.key?.startsWith('sprocket-web:'))controls();if(!busy&&e.key==='sprocket-web:printers:v1')render();});
 window.addEventListener('beforeunload',e=>{if(printing){e.preventDefault();e.returnValue='';}});
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installEvent=e;$('install').hidden=false;});$('install').onclick=async()=>{if(installEvent){await installEvent.prompt();installEvent=null;$('install').hidden=true;}};
 if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(e=>log('Offline registration: '+errorText(e)));
