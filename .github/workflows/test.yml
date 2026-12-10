@@ -12,4 +12,5 @@ jobs:
           node-version: '22'
       - run: node --check experiments/dry-run/lab.mjs
       - run: node --check experiments/live-print/live.mjs
+      - run: node --check app/main.mjs && node --check sw.js
       - run: node --test tests/*.test.mjs
