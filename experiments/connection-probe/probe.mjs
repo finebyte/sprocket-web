@@ -1,6 +1,7 @@
 import {encode, Decoder, battery, limit} from './protocol.mjs';
 const byId = id => document.getElementById(id);
 const connect=byId('connect'), stop=byId('stop'), output=byId('log');
+const native=byId('native');
 let active;
 const log = msg => { output.textContent += new Date().toISOString()+' '+msg+'\n'; };
 const hex = n => '0x'+n.toString(16).padStart(2,'0');
@@ -10,19 +11,30 @@ function timeout(promise, ms, label) {
 }
 stop.onclick=()=>{ if(active){active.stopped=true; active.reader?.cancel().catch(()=>{}); active.writer?.abort().catch(()=>{}); log('Disconnect requested');} };
 byId('copy').onclick=async()=>{try{await navigator.clipboard.writeText(output.textContent);}catch{log('Clipboard unavailable; select and copy manually.');}};
-connect.onclick=async()=>{
+connect.onclick=()=>run(false);
+if(native) native.onclick=()=>run(true);
+async function run(useNative){
   if(active) return;
   output.textContent='';
   if(!navigator.serial){log('Web Serial unavailable; use desktop Chrome on localhost or HTTPS.');return;}
-  const s={stopped:false}; active=s; connect.disabled=true; stop.disabled=false;
+  const s={stopped:false}; active=s; connect.disabled=true; if(native) native.disabled=true; stop.disabled=false;
   let stage='chooser';
   try {
-    s.port=await navigator.serial.requestPort({filters:[{bluetoothServiceClassId:0x1101}]});
+    s.port=await navigator.serial.requestPort(useNative ? {} : {filters:[{bluetoothServiceClassId:0x1101}]});
     if(s.stopped) throw Error('Cancelled');
-    const info=s.port.getInfo().bluetoothServiceClassId;
-    if(info!==0x1101 && String(info).toLowerCase()!=='00001101-0000-1000-8000-00805f9b34fb') throw Error('Selected port not confirmed as SPP');
-    log('SPP service selected'); stage='open';
+    const info=s.port.getInfo();
+    if(useNative){
+      if(info.bluetoothServiceClassId!==undefined || info.usbVendorId!==undefined || info.usbProductId!==undefined) throw Error('Not the macOS callout serial port; choose cu.HPSprocket200…');
+      if(!window.confirm('Confirm you selected the cu.HPSprocket200… entry, not another serial device. Only then will the status commands be sent.')) throw Error('Cancelled');
+      log('macOS callout port selected (user confirmed)');
+    }else{
+      const id=info.bluetoothServiceClassId;
+      if(id!==0x1101 && String(id).toLowerCase()!=='00001101-0000-1000-8000-00805f9b34fb') throw Error('Selected port not confirmed as SPP');
+      log('SPP service selected');
+    }
+    stage='open';
     await s.port.open({baudRate:115200}); s.opened=true;
+    log('Port opened');
     if(s.stopped) throw Error('Cancelled');
     s.reader=s.port.readable.getReader(); s.writer=s.port.writable.getWriter();
     const decoder=new Decoder(), queue=[];
@@ -50,6 +62,6 @@ connect.onclick=async()=>{
     if(s.reader){try{await s.reader.cancel();}catch{} try{s.reader.releaseLock();}catch{}}
     if(s.writer){try{await s.writer.abort();}catch{} try{s.writer.releaseLock();}catch{}}
     if(s.opened){try{await s.port.close();log('Port closed');}catch{log('Port close failed; reload or power-cycle before retrying.');}}
-    active=undefined; connect.disabled=false; stop.disabled=true;
+    active=undefined; connect.disabled=false; if(native) native.disabled=false; stop.disabled=true;
   }
 };
