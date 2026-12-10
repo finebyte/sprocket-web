@@ -17,7 +17,8 @@ function fakePrinter({field=33,status=1,fault=''}={}){
  const emit=b=>{rx.value=new DataView(b.buffer,b.byteOffset,b.byteLength);rx.dispatchEvent(new Event('characteristicvaluechanged'));};
  const tx={properties:{write:true},writeValueWithResponse:async f=>{
   const cmd=f[1];calls.push(cmd);
-  if(cmd===12||cmd===14){const response=await peer.exchange([f]);emit(response[0]);return;}
+  if(cmd===12&&fault==='startRejected'){emit(Uint8Array.of(129,1,12,8));return;}
+    if(cmd===12||cmd===14){const response=await peer.exchange([f]);emit(response[0]);return;}
   let body;
   if(cmd===10)body=[11,1,2,2,0];else if(cmd===36)body=[37,232,3,field];else if(cmd===44)body=[45];else if(cmd===8){const tag=f[2];body=[9,tag,...({3:[94],2:[status],4:[0],5:[0,0],7:[1]}[tag])];}else throw Error('unexpected command');
   emit(Uint8Array.of(129,...body));
@@ -31,3 +32,5 @@ test('read-only check never writes print commands',async()=>{const f=fakePrinter
 test('fake BLE session uses proven shared sender and reserves before start',async()=>{const f=fakePrinter(),s=storage();await withPrinter(f.d,async p=>{const n=await p.print(jpeg,()=>{assert.ok(!f.calls.includes(12));begin(s);});assert.equal(n,jpeg.length);accepted(s);await assert.rejects(p.print(jpeg,()=>{}));});assert.deepEqual(f.peer.inspect().bytes,jpeg);assert.equal(f.peer.inspect().started,1);assert.equal(getAttempt(s),ACCEPTED);});
 test('unsupported session or busy printer never reserves or starts',async()=>{for(const o of [{field:0},{status:2}]){const f=fakePrinter(o);await withPrinter(f.d,async p=>assert.rejects(p.print(jpeg,()=>{throw Error('unexpected reserve')})));assert.ok(!f.calls.includes(12));}});
 test('lost final acknowledgement keeps unknown lock; no replay',async()=>{const f=fakePrinter({fault:'finalLost'}),s=storage();await withPrinter(f.d,async p=>assert.rejects(p.print(jpeg,()=>begin(s))));assert.equal(getAttempt(s),UNKNOWN);assert.equal(f.peer.inspect().started,1);assert.equal(f.peer.inspect().completed,true);assert.equal(f.d.gatt.connected,false);});
+
+test('explicit print-start rejection keeps lock and sends no image data',async()=>{const f=fakePrinter({fault:'startRejected'}),s=storage(),log=[];await withPrinter(f.d,async p=>assert.rejects(p.print(jpeg,()=>begin(s)),e=>e.command===12&&e.code===8),x=>log.push(x));assert.equal(getAttempt(s),UNKNOWN);assert.equal(f.calls.filter(c=>c===12).length,1);assert.equal(f.calls.includes(14),false);assert.ok(log.some(x=>x.includes('JPEG 1000 bytes')));});
