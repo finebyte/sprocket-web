@@ -1,0 +1,9 @@
+# v0.4 studio release
+
+Implements UX overhaul, image editor, layout studio, remembered printers, per-device calibration, and local print history. Root HTML and studio-main.mjs orchestrate editing; studio.mjs handles geometry, rendering and encoding; qr.mjs is local byte-mode QR v1–5 L; storage.mjs handles device profiles, templates, job metadata/history. Unchanged BLE and virtual sender. App image output is exact 640x1002 JPEG; physical mm approximate pending calibration. Preview has direct pan/zoom and accessible keyboard controls; one caption per sheet; enhancement preset; no multi-layer freeform canvas.
+
+## Workflow
+Select image or layout without connecting. Edit locally, choose remembered printer or select on print. On changed printer, render its profile and require another deliberate print click. Two readiness checks around final confirmation; reserve local job metadata before shared attempt marker and before PRINT_START. One copy only. Transfer accepted never equals printed; user confirms ejection or explicitly checks/power-cycles same device and resolves no-output. Both paths verify idle/empty queue, record history, clear attempt; no automatic retry. Legacy accepted marker needs same-printer confirmation; unknown unbound marker remains blocked. History 200 resolved attempts, templates 30 layout-only. Profiles local device ID; no photo or text persisted.
+
+## Validation
+Node geometry, QR capacity, identity/lock and privacy tests; Chromium browser flow with fake GATT, independent jsQR decoding, image editing, template, print cancellation, successful simulated transfer, reload/recovery, history and isolated calibration. Browser mock never touches real printer. No extra test print now. Real alignment, label accuracy, QR readability and PWA installation/offline remain ordinary-use validation. No unverified firmware settings or multi-frame transport changes.
