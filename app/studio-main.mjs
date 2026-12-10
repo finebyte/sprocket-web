@@ -131,7 +131,7 @@ $('print').onclick=()=>{if(busy||!encoded?.complete||attempt()||!hardwareOK())re
   if(attempt())throw Error('Previous print unresolved.');
   let reserved=false,offset=0;
   try{printing=true;const start=performance.now();const n=await p.print(bytes,()=>{reserveJob(store,{id:crypto.randomUUID(),printerId:device.id,printerName:device.name||'Sprocket',kind,bytes:bytes.length});reserved=true;},(n,t)=>{offset=n;progress(n,t);});markAccepted(store);result('Image transferred in '+Math.round((performance.now()-start)/1000)+' seconds. Wait for the photo to eject, then confirm the physical result above.');}
-  catch(e){result(reserved?'Stopped after '+offset+' acknowledged bytes. Inspect the printer; do not retry. '+errorText(e):'No print sent: '+errorText(e));}
+  catch(e){if(reserved&&offset===0&&e.command===12&&e.code===8){result('Printer rejected print start (0x08); no image data sent. Check for physical output, power-cycle the printer, then use No photo printed to resolve the attempt. No automatic retry.');}else result(reserved?'Stopped after '+offset+' acknowledged bytes. Inspect the printer; do not retry. '+errorText(e):'No print sent: '+errorText(e));}
   finally{printing=false;}
  },{reviewChanged:true});
 };
