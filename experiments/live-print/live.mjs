@@ -66,7 +66,11 @@ async function session(device,input){
   const cfg=await request([10,1,0]);
   if(!same(cfg,[11,1,2,2,0]))throw Error('Unexpected interface configuration; no print');
   const setup=await request([36,0,16]);
-  if(!same(setup,[37,232,3,0]))throw Error('Unexpected negotiated limit/security; no print');
+  append('CONN_SETUP response: '+Array.from(setup,b=>b.toString(16).padStart(2,'0')).join(' '));
+  if(setup.length!==4||setup[0]!==37)throw Error('Unexpected session response shape; no print');
+  const negotiated=setup[1]+256*setup[2],security=setup[3];
+  append('Negotiated limit: '+negotiated+' bytes; security field: '+security);
+  const sessionSupported=negotiated===1000&&security===0;
   async function status(tag,width=1){
    const b=await request([8,tag]);if(b.length!==width+2||b[1]!==tag)throw Error('Invalid status '+tag);
    return b[2]+(width===2?256*b[3]:0);
@@ -77,6 +81,7 @@ async function session(device,input){
    readyCheck(s);
   }
   await preflight();
+  if(!sessionSupported)throw Error('Read-only preflight complete; session variant requires review. No print.');
   if(!window.confirm('Printer ready. Print exactly ONE copy of this preview? This uses your one experimental attempt. Ensure paper is loaded.')){append('Cancelled before print. No job sent.');return;}
   await preflight();
   reserveAttempt(localStorage,KEY);armed=true;showLock();startedAt=performance.now();
