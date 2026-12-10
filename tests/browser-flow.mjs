@@ -47,6 +47,7 @@ try{
  const png=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=360;c.height=500;const x=c.getContext('2d');x.fillStyle='#274b7a';x.fillRect(0,0,360,500);x.fillStyle='#ffd06a';x.fillRect(100,100,150,200);return c.toDataURL('image/png').split(',')[1];});
  const file={name:'test.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')};
  await page.locator('#photo').setInputFiles(file);await ready();
+ const photoPanel=await page.locator('.previewcard').evaluate(el=>({w:el.getBoundingClientRect().width,h:el.getBoundingClientRect().height,drop:el.querySelector('.drop').getBoundingClientRect().width}));assert.ok(photoPanel.w<=271&&photoPanel.h<440&&Math.abs(photoPanel.drop-192)<1,JSON.stringify(photoPanel));
  await page.locator('#fill').click();await ready();
  await page.locator('#right').click();await ready();
  await page.locator('#undo').click();await ready();
