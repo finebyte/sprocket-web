@@ -38,15 +38,21 @@ async function run(useNative){
     if(s.stopped) throw Error('Cancelled');
     s.reader=s.port.readable.getReader(); s.writer=s.port.writable.getWriter();
     const decoder=new Decoder(), queue=[];
+    if(useNative){
+      stage='settling'; log('Allowing 1500ms for underlying RFCOMM connection');
+      await new Promise(resolve=>setTimeout(resolve,1500));
+      if(s.stopped) throw Error('Cancelled');
+    }
     async function request(bytes, expected) {
       if(s.stopped) throw Error('Cancelled');
       if(queue.length) throw Error('Unexpected queued response');
       log('TX command '+hex(bytes[0]));
       await timeout(s.writer.write(encode(Uint8Array.from(bytes))),5000,'write');
+      log('TX stream write completed (not a printer ACK)');
       const body=await timeout((async()=>{
-        while(!queue.length){ const r=await s.reader.read(); if(r.done || s.stopped) throw Error('Disconnected'); queue.push(...decoder.push(r.value)); }
+        while(!queue.length){ const r=await s.reader.read(); if(r.done || s.stopped) throw Error('Disconnected'); log('RX stream chunk: '+r.value.length+' bytes'); queue.push(...decoder.push(r.value)); }
         return queue.shift();
-      })(),5000,'response');
+      })(),12000,'response');
       log('RX command '+hex(body[0])+', length '+body.length);
       if(body[0]===1) throw Error('Printer rejected command '+hex(bytes[0])+(body.length===3?' (error '+hex(body[2])+')':''));
       if(body[0]!==expected) throw Error('Unexpected response command');
