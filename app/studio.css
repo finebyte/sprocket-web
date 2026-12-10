@@ -6,3 +6,15 @@
 .drop:has(img:not([hidden])).over{outline:2px dashed #367b81;outline-offset:8px}
 .notice.routine{background:white;border-color:#d8dfdc}
 .notice.routine .inline button{font-size:.8rem;padding:6px 10px}
+
+/* Compact loaded preview: paper is the drop target; no oversized panel. */
+.workspace:has(.previewcard .drop.loaded){grid-template-columns:minmax(220px,270px) minmax(0,1fr);gap:24px}
+.previewcard:has(.drop.loaded){background:transparent;border:0;box-shadow:none;padding:0;width:100%;min-width:0;position:sticky;top:12px;align-self:start}
+.previewcard:has(.drop.loaded) .sectionhead{display:block;text-align:center;margin-bottom:12px}
+.previewcard:has(.drop.loaded) .sectionhead h2{margin:0 0 3px}
+.previewcard .drop.loaded{width:50.8mm;max-width:100%;height:76.2mm;min-height:0;max-height:none;margin:0 auto;padding:0;border:0;background:none;border-radius:0;display:block;box-shadow:none}
+.previewcard .drop.loaded img{display:block;width:100%;height:100%;max-width:none;max-height:none;margin:0;object-fit:fill;box-shadow:0 0 0 1px #b7bfba}
+.previewcard:has(.drop.loaded) #imageInfo{text-align:center;margin:10px 0;font-size:.78rem}
+.previewcard:has(.drop.loaded) .toolbar{justify-content:center;gap:5px;margin:8px 0}
+.previewcard:has(.drop.loaded) .slots{justify-content:center;margin:6px 0}
+@media(max-width:760px){.workspace:has(.previewcard .drop.loaded){grid-template-columns:minmax(0,1fr);gap:16px}.previewcard:has(.drop.loaded){position:static;max-width:100%}.previewcard:has(.drop.loaded) .toolbar{margin:8px auto;max-width:360px}}
