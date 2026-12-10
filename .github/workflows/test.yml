@@ -12,5 +12,8 @@ jobs:
           node-version: '22'
       - run: node --check experiments/dry-run/lab.mjs
       - run: node --check experiments/live-print/live.mjs
-      - run: node --check app/main.mjs && node --check sw.js
+      - run: node --check app/main.mjs && node --check app/studio-main.mjs && node --check sw.js
       - run: node --test tests/*.test.mjs
+      - run: npm install --no-save --no-package-lock playwright@1.56.1 jsqr@1.4.0
+      - run: npx playwright install --with-deps chromium
+      - run: node tests/browser-flow.mjs
