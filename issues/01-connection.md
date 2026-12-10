@@ -1,2 +1,2 @@
-# Prove browser connection and status
-Serve probe over HTTPS or localhost, select paired SPP printer, establish HPLPP session and read valid battery. Record sanitised log and OS/browser/firmware, compare HP app, repeat after reconnect. No printing. Exit: human confirms physical printer response and clean reconnect.
+# Prove browser BLE connection and read-only status
+Serve probe over HTTPS or localhost. BLE preferred after v0.5 successful battery 88% and negotiated 1000 bytes. Repeat after reconnect and power cycle; record sanitised log, OS/browser/firmware, optionally compare HP battery. Read printer status and queue using documented read-only commands; no print/job mutation. Verify status code on actual unit (references disagree on paper-out). No paper required. Exit: repeatable connection and validated read-only readiness/queue status.
