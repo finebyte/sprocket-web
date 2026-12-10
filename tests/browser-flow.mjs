@@ -15,7 +15,7 @@ try{
  browser=await chromium.launch({headless:true});
  const context=await browser.newContext({serviceWorkers:'block'});
  await context.addInitScript(()=>{
-  const mock={calls:[],device:'printer-A',fail:false,outOfRange:false,chooserCalls:0};
+  const mock={calls:[],device:'printer-A',fail:false,outOfRange:false,chooserCalls:0,connects:0,disconnects:0};
   window.fake=mock;
   const make=id=>{
    const d=new EventTarget(),rx=new EventTarget();
@@ -35,10 +35,10 @@ try{
     else throw Error('Unexpected command');
    }};
    const service={getCharacteristic:async uuid=>uuid.endsWith('de55b3f9051e')?tx:rx};
-   d.gatt={connected:false,connect:async()=>{if(mock.outOfRange)throw new DOMException('Bluetooth Device is no longer in range.','NetworkError');d.gatt.connected=true;return {getPrimaryService:async()=>service};},disconnect:()=>{d.gatt.connected=false;d.dispatchEvent(new Event('gattserverdisconnected'));}};
+   d.gatt={connected:false,connect:async()=>{mock.connects++;if(mock.outOfRange)throw new DOMException('Bluetooth Device is no longer in range.','NetworkError');d.gatt.connected=true;return {getPrimaryService:async()=>service};},disconnect:()=>{mock.disconnects++;d.gatt.connected=false;d.dispatchEvent(new Event('gattserverdisconnected'));}};
    return d;
   };
-  const a=make('printer-A'),b=make('printer-B');
+  const a=make('printer-A'),b=make('printer-B');mock.drop=()=>{for(const d of [a,b])if(d.gatt.connected)d.gatt.disconnect();};
   Object.defineProperty(navigator,'bluetooth',{configurable:true,value:{requestDevice:async()=>{mock.chooserCalls++;return mock.device==='printer-A'?a:b;},getDevices:async()=>[a,b]}});
  });
  const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
@@ -63,9 +63,15 @@ try{
  await page.locator('.diagnostics summary').click();await page.locator('#simulate').click();await page.waitForFunction(()=>document.getElementById('result').textContent.includes('Simulation passed'));
  assert.equal(await page.evaluate(()=>fake.calls.length),0);
  await page.locator('#check').click();await page.waitForFunction(()=>document.getElementById('result').textContent.includes('Printer checked'));await ready();
+ assert.match(await page.locator('#statusDetail').textContent(),/^Connected/);
+ const connected=await page.evaluate(()=>({connects:fake.connects,disconnects:fake.disconnects}));
+ await page.locator('#check').click();await page.waitForFunction(()=>document.getElementById('result').textContent.includes('Printer checked'));
+ assert.equal(await page.evaluate(()=>fake.connects),connected.connects);assert.equal(await page.evaluate(()=>fake.disconnects),connected.disconnects);
  // One click is the deliberate print action. No review modal.
  const paper=await page.locator('#preview').evaluate(el=>{const r=el.getBoundingClientRect(),parent=getComputedStyle(el.parentElement);return {w:r.width,h:r.height,background:parent.backgroundColor,border:parent.borderTopWidth,padding:parent.paddingTop};});
  assert.ok(Math.abs(paper.w-192)<1&&Math.abs(paper.h-288)<1);assert.equal(paper.background,'rgba(0, 0, 0, 0)');assert.equal(paper.border,'0px');assert.equal(paper.padding,'0px');
+ const panel=await page.locator('.previewcard').evaluate(el=>({w:el.getBoundingClientRect().width,h:el.getBoundingClientRect().height,border:getComputedStyle(el).borderTopWidth,background:getComputedStyle(el).backgroundColor,drop:el.querySelector('.drop').getBoundingClientRect().width}));
+ assert.ok(panel.w<=271&&panel.h<440,JSON.stringify(panel));assert.equal(panel.border,'0px');assert.equal(panel.background,'rgba(0, 0, 0, 0)');assert.ok(Math.abs(panel.drop-192)<1);
  await page.locator('#print').click();await page.waitForFunction(()=>document.getElementById('result').textContent.includes('Image transferred'));
  assert.equal(await page.evaluate(()=>fake.calls.filter(c=>c===12).length),1);
  assert.equal(await page.locator('#reviewDialog').count(),0);
@@ -76,7 +82,9 @@ try{
  await page.evaluate(()=>{const k='sprocket-web:pending:v2',p=JSON.parse(localStorage.getItem(k));p.acceptedAt=new Date(Date.now()-20000).toISOString();localStorage.setItem(k,JSON.stringify(p));});
  await page.locator('#print').click();await page.waitForFunction(()=>document.getElementById('result').textContent.includes('Image transferred'));
  assert.equal(await page.evaluate(()=>fake.calls.filter(c=>c===12).length),2);
+ assert.equal(await page.evaluate(()=>fake.connects),connected.connects);assert.equal(await page.evaluate(()=>fake.disconnects),connected.disconnects);
  await page.reload();await page.locator('#recovery').waitFor({state:'visible'});
+ await page.waitForFunction(()=>document.getElementById('result').textContent.includes('Remembered printer connected'));
  await page.locator('#printed').click();await page.waitForFunction(()=>document.getElementById('result').textContent.includes('Previous print recorded'));
  await page.locator('#historyOpen').click();assert.match(await page.locator('#historyEntries').textContent(),/Printed/);assert.match(await page.locator('#historyEntries').textContent(),/output unconfirmed/);await page.locator('#historyDialog button[value=cancel]').click();
  await page.locator('#printerOpen').click();await page.locator('#preset').click();await page.locator('#saveCal').click();await page.waitForFunction(()=>document.getElementById('deviceMessage').textContent.includes('saved'));
@@ -91,5 +99,11 @@ try{
  await page.locator('#check').click();await page.waitForFunction(()=>document.getElementById('result').textContent.includes('Printer checked'));
  assert.equal(await page.evaluate(()=>fake.chooserCalls),before.choosers+1);
  assert.equal(await page.evaluate(()=>fake.calls.filter(c=>c===12||c===14).length),before.writes);
+ assert.match(await page.locator('#statusDetail').textContent(),/^Connected/);
+ await page.evaluate(()=>fake.drop());await page.waitForFunction(()=>document.getElementById('printer').textContent.includes('unavailable'));
+ const lost=await page.evaluate(()=>fake.calls.filter(c=>c===12||c===14).length);
+ await page.locator('#check').click();await page.waitForFunction(()=>document.getElementById('result').textContent.includes('Printer checked'));
+ assert.equal(await page.evaluate(()=>fake.calls.filter(c=>c===12||c===14).length),lost);
+ await page.locator('#disconnect').click();assert.match(await page.locator('#statusDetail').textContent(),/^Disconnected/);
  assert.deepEqual(errors,[]);console.log('Browser flow passed; independent QR decoder passed; zero physical printer writes.');
 }finally{await browser?.close();server.kill();}
