@@ -11,6 +11,7 @@ const log=t=>{$('log').textContent+=new Date().toISOString()+' '+t+'\n';};
 const result=t=>{$('result').textContent=t;log(t);};
 const errorText=e=>String(e?.message??e).replace(/(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}/gi,'[redacted address]');
 const attempt=()=>{try{return pending(store);}catch{return {state:'storage unavailable',meta:null};}};
+const settledCandidate=p=>p?.state===ACCEPTED&&!!p.meta?.printerId;
 function storageOK(){try{const k='sprocket-web:storage-test';store.setItem(k,'1');store.removeItem(k);return true;}catch{return false;}}
 function hardwareOK(){return !!(navigator.bluetooth&&navigator.locks&&storageOK());}
 function currentProfile(){try{return selectedId?profile(store,selectedId):{enabled:false,cal:NEUTRAL};}catch{return {enabled:false,cal:NEUTRAL};}}
@@ -22,13 +23,14 @@ function change(fn){if(busy)return;checkpoint();fn();sync();render();}
 function restoreDirection(from,to){if(busy||!from.length)return;to.push(snapshot());restore(from.pop());}
 function controls(){
  const prev=attempt(),can=hardwareOK(),photoMode=s.kind==='photo'||s.kind==='collage';
- $('print').disabled=busy||!encoded?.complete||!!prev||!can;$('download').disabled=busy||!encoded?.complete;$('simulate').disabled=busy||!encoded?.complete;
+ $('print').disabled=busy||!encoded?.complete||!!(prev&&!settledCandidate(prev))||!can;$('download').disabled=busy||!encoded?.complete;$('simulate').disabled=busy||!encoded?.complete;
  $('check').disabled=busy||!can;$('printerOpen').disabled=busy;$('options').disabled=busy;$('choose').disabled=busy||!photoMode;$('photo').disabled=busy;
  $('left').disabled=$('right').disabled=busy||!photoMode||!items[slot]?.file;$('undo').disabled=busy||!undo.length;$('redo').disabled=busy||!redo.length;
  $('recovery').hidden=!prev;
  if(prev){
-  $('recoveryTitle').textContent=prev.state===ACCEPTED?'Did your photo print?':'Previous print needs attention';
-  $('recoveryDetail').textContent=prev.state===ACCEPTED?'Transfer accepted. Confirm the actual photo ejected before printing again.':'A transfer may have been interrupted. Inspect the printer and resolve the previous attempt; nothing will be sent again automatically.';
+  $('recovery').classList.toggle('routine',settledCandidate(prev));
+  $('recoveryTitle').textContent=settledCandidate(prev)?'Image sent':prev.state===ACCEPTED?'Confirm earlier print':'Previous print needs attention';
+  $('recoveryDetail').textContent=settledCandidate(prev)?'No confirmation needed. Wait for the photo to finish ejecting before printing again. You can optionally record the physical result.':prev.state===ACCEPTED?'Confirm the earlier print once to migrate it into history.':'A transfer may have been interrupted. Inspect the printer and resolve the previous attempt; nothing will be sent again automatically.';
   $('printed').disabled=busy||!can||![ACCEPTED,UNKNOWN].includes(prev.state)||(!prev.meta&&prev.state!==ACCEPTED);
   $('notPrinted').disabled=busy||!can||!prev.meta||![ACCEPTED,UNKNOWN].includes(prev.state);
  }
@@ -130,15 +132,15 @@ async function locked(action,{reviewChanged=false}={}){
 }
 $('check').onclick=()=>locked(async p=>{displayStatus(await p.inspect());result('Printer checked. No print sent.');});
 $('simulate').onclick=async()=>{if(busy||!encoded?.complete)return;const bytes=encoded.bytes;busy=true;controls();try{const r=await simulatePrint(bytes,{onProgress:progress});result(r.outcome==='simulated transfer complete'?'Simulation passed: '+r.received+' bytes matched exactly. No paper used.':'Simulation stopped: '+r.error);}catch(e){result(errorText(e));}finally{busy=false;controls();}};
-$('print').onclick=()=>{if(busy||!encoded?.complete||attempt()||!hardwareOK())return;const bytes=encoded.bytes,kind=s.kind,reviewUrl=objectUrl;
+$('print').onclick=()=>{if(busy||!encoded?.complete||(attempt()&&!settledCandidate(attempt()))||!hardwareOK())return;const bytes=encoded.bytes,kind=s.kind;
  locked(async p=>{
-  if(attempt())throw Error('Resolve the previous print first.');
+  const previous=attempt();
+  if(previous&&!settledCandidate(previous))throw Error('Resolve the previous print first.');
   const st=await p.inspect();displayStatus(st);if(!isReady(st))throw Error('Printer not ready. No job sent.');
-  $('reviewImage').src=reviewUrl;$('reviewText').textContent=(device.name||'HP Sprocket 200')+' · '+st.battery+'% battery · 1 copy';
-  if(await dialog('reviewDialog')!=='print'){result('Cancelled. No job sent.');return;}
+  if(previous){resolveJob(store,{printerId:device.id,printerName:device.name,ready:true,outcome:'accepted-idle'});log('Previous transfer accepted; printer idle, physical output not independently verified.');}
   if(attempt())throw Error('Previous print unresolved.');
   let reserved=false,offset=0;
-  try{printing=true;const start=performance.now();const n=await p.print(bytes,()=>{reserveJob(store,{id:crypto.randomUUID(),printerId:device.id,printerName:device.name||'Sprocket',kind,bytes:bytes.length});reserved=true;},(n,t)=>{offset=n;progress(n,t);});markAccepted(store);result('Image transferred in '+Math.round((performance.now()-start)/1000)+' seconds. Wait for the photo to eject, then confirm the physical result above.');}
+  try{printing=true;const start=performance.now();const n=await p.print(bytes,()=>{reserveJob(store,{id:crypto.randomUUID(),printerId:device.id,printerName:device.name||'Sprocket',kind,bytes:bytes.length});reserved=true;},(n,t)=>{offset=n;progress(n,t);});markAccepted(store);result('Image transferred in '+Math.round((performance.now()-start)/1000)+' seconds. Wait for the photo to finish ejecting before another print.');}
   catch(e){if(reserved&&offset===0&&e.command===12&&e.code===8){result('Printer rejected print start (0x08); no image data sent. Check for physical output, power-cycle the printer, then use No photo printed to resolve the attempt. No automatic retry.');}else result(reserved?'Stopped after '+offset+' acknowledged bytes. Inspect the printer; do not retry. '+errorText(e):'No print sent: '+errorText(e));}
   finally{printing=false;}
  },{reviewChanged:true});
@@ -149,12 +151,12 @@ async function resolve(outcome){
  $('resolveTitle').textContent=outcome==='printed'?'Confirm photo ejected':'Resolve a print that did not eject';
  $('resolveText').textContent=outcome==='printed'?'Confirm the previous photo actually came out of this same printer. We will verify it is idle and the queue empty.':'Only continue if you have checked that no photo ejected, power-cycled the printer, and there is no pending output. This marks the attempt as not printed; nothing is automatically resent. A future print is a new intentional job.';
  $('resolveConfirm').checked=false;$('resolveGo').disabled=true;
- if(await dialog('resolveDialog')!=='resolve'||!$('resolveConfirm').checked)return;
+ if(!(outcome==='printed'&&settledCandidate(prev))&&(await dialog('resolveDialog')!=='resolve'||!$('resolveConfirm').checked))return;
  await locked(async p=>{if(prev.meta&&device.id!==prev.meta.printerId)throw Error('Select the same printer used for the previous job.');
   const st=await p.inspect();displayStatus(st);const latest=attempt();if(latest?.state!==prev.state||latest?.meta?.id!==prev.meta?.id)throw Error('Previous attempt changed in another tab. Check again.');resolveJob(store,{printerId:device.id,printerName:device.name,ready:isReady(st),confirmed:true,outcome,legacyConfirmed:legacy});result('Previous print recorded. Ready for a future print.');});
 }
 $('resolveConfirm').onchange=()=>$('resolveGo').disabled=!$('resolveConfirm').checked;$('printed').onclick=()=>resolve('printed');$('notPrinted').onclick=()=>resolve('not-printed');
-$('historyOpen').onclick=()=>{const el=$('historyEntries');el.replaceChildren();try{const h=history(store),count=h.filter(x=>x.outcome==='printed').length;$('historyCount').textContent=count+' confirmed printed · '+h.length+' resolved attempts (last 200).';for(const j of h){const row=document.createElement('div');row.className='historyEntry';const a=document.createElement('p'),b=document.createElement('small');a.textContent=j.kind+' · '+(j.outcome==='printed'?'Printed':'Not printed')+' · '+(j.outcome==='printed'?'1 confirmed sheet':'No confirmed sheet');b.textContent=new Date(j.at).toLocaleString()+' · '+j.printerName;row.append(a,b);el.append(row);}}catch(e){$('historyCount').textContent=errorText(e);}$('historyDialog').showModal();};
+$('historyOpen').onclick=()=>{const el=$('historyEntries');el.replaceChildren();try{const h=history(store),count=h.filter(x=>x.outcome==='printed').length;$('historyCount').textContent=count+' confirmed printed · '+h.length+' resolved attempts (last 200).';for(const j of h){const row=document.createElement('div');row.className='historyEntry';const a=document.createElement('p'),b=document.createElement('small');a.textContent=j.kind+' · '+(j.outcome==='printed'?'Printed':j.outcome==='accepted-idle'?'Transfer accepted; output unconfirmed':'Not printed')+' · '+(j.outcome==='printed'?'1 confirmed sheet':j.outcome==='accepted-idle'?'Physical sheet count unverified':'No confirmed sheet');b.textContent=new Date(j.at).toLocaleString()+' · '+j.printerName;row.append(a,b);el.append(row);}}catch(e){$('historyCount').textContent=errorText(e);}$('historyDialog').showModal();};
 $('copy').onclick=async()=>{try{await navigator.clipboard.writeText($('log').textContent);result('Log copied.');}catch{result('Copy the log manually.');}};
 window.addEventListener('storage',e=>{if(e.key===KEY||e.key?.startsWith('sprocket-web:'))controls();if(!busy&&e.key==='sprocket-web:printers:v1')render();});
 window.addEventListener('beforeunload',e=>{if(printing){e.preventDefault();e.returnValue='';}});
