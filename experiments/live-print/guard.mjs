@@ -6,3 +6,6 @@ export function reserveAttempt(storage,key){
  storage.setItem(key,"attempt reserved: outcome unknown");
  if(storage.getItem(key)!=="attempt reserved: outcome unknown")throw Error("Cannot persist attempt lock");
 }
+
+// 0x21 is the observed Sprocket 200 session field, not a decoded security policy.
+export function sessionSupported(limit,field){return limit===1000&&field===0x21;}
