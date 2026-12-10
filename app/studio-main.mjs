@@ -26,6 +26,7 @@ function controls(){
  const prev=attempt(),can=hardwareOK(),photoMode=s.kind==='photo'||s.kind==='collage';
  $('print').disabled=busy||!encoded?.complete||!!(prev&&!settledCandidate(prev))||!can;$('download').disabled=busy||!encoded?.complete;$('simulate').disabled=busy||!encoded?.complete;
  $('check').disabled=busy||!can;$('check').textContent=connectionLease?.session?.connected?'Refresh status':'Connect printer';$('disconnect').disabled=busy||!connectionLease?.session?.connected;$('printerOpen').disabled=busy;$('options').disabled=busy;$('choose').disabled=busy||!photoMode;$('photo').disabled=busy;
+ for(const k of ['choose','left','right'])$(k).hidden=!photoMode;
  $('left').disabled=$('right').disabled=busy||!photoMode||!items[slot]?.file;$('undo').disabled=busy||!undo.length;$('redo').disabled=busy||!redo.length;
  $('recovery').hidden=!prev;
  if(prev){
@@ -60,7 +61,7 @@ async function render(){
  $('imageInfo').textContent='Preparing preview…';
  try{const out=await renderSheet(items,s,cal());if(n!==renderVersion)return;
   encoded=out;if(objectUrl)URL.revokeObjectURL(objectUrl);objectUrl=URL.createObjectURL(out.blob);$('preview').src=objectUrl;$('preview').hidden=false;$('empty').hidden=true;$('drop').classList.add('loaded');
-  $('imageInfo').textContent=(out.complete?'Ready · ':'Add missing content · ')+Math.round(out.bytes.length/1024)+' KB · exact 640 × 1002 JPEG';
+  $('imageInfo').textContent=(out.complete?'Ready · ':'Add missing content · ')+Math.round(out.bytes.length/1024)+' KB · 640 × 1002 JPEG';
  }catch(e){if(n===renderVersion){$('imageInfo').textContent=errorText(e);$('preview').hidden=true;$('empty').hidden=false;}}
  finally{if(n===renderVersion)controls();}
 }
