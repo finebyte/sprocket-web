@@ -1,0 +1,2 @@
+# Print fixed JPEG
+Blocked by issue #1. Independently implement documented print sequence and acknowledged offsets. Print one fixed 640x1002 calibration JPEG on physical device; record transfer time and physical outcome. Never automatically retry. Exit: real paper print verified by human; only then build full application.

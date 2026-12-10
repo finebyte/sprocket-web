@@ -1,0 +1,2 @@
+# Hardware testing
+Pair Sprocket 200 with macOS, close HP phone app and other hosts. Open hosted probe in Chrome. Record OS, browser, firmware (if known), chooser outcome, log, battery comparison against HP app. Repeat after disconnect and printer power cycle. Do not post identifiers, raw payloads, or photos. If chooser empty check pairing; if open fails inspect browser permissions and OS; if handshake fails retain command IDs and response lengths. No print commands until issue #1 verified. Stop on unexpected responses; no blind retries.

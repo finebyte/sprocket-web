@@ -1,0 +1,2 @@
+# Prove browser connection and status
+Serve probe over HTTPS or localhost, select paired SPP printer, establish HPLPP session and read valid battery. Record sanitised log and OS/browser/firmware, compare HP app, repeat after reconnect. No printing. Exit: human confirms physical printer response and clean reconnect.
