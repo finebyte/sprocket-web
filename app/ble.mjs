@@ -17,7 +17,11 @@ export async function withPrinter(device,operation,log=()=>{}){
   if(b.length===1&&b[0]===0)return;
   if(b.length<2||b[0]!==129){pending.reject(Error('Unexpected BLE frame'));return;}
   const body=b.slice(1);
-  if(body[0]===1){pending.reject(Error('Printer rejected command '+(body[1]??'unknown')+' code '+(body[2]??'unknown')));return;}
+  if(body[0]===1){
+   if(body.length!==3||body[1]!==pending.command){pending.reject(Error('Unexpected printer error response'));return;}
+   const error=Error('Printer rejected command '+body[1]+' code '+body[2]);
+   error.command=body[1];error.code=body[2];pending.reject(error);return;
+  }
   if(body[0]!==pending.expected){pending.reject(Error('Unexpected response command '+body[0]));return;}
   pending.resolve(b.slice());
  };
@@ -36,7 +40,8 @@ export async function withPrinter(device,operation,log=()=>{}){
    const frame=frames[0],cmd=frame[1],expected={10:11,36:37,8:9,44:45,12:13,14:15}[cmd];
    if(!expected||([12,14].includes(cmd)&&!armed)||pending||ended)throw Error('Command blocked');
    let resolve,reject;const reply=new Promise((a,b)=>{resolve=a;reject=b;});
-   pending={resolve,reject,expected};
+   pending={resolve,reject,expected,command:cmd};
+   if(cmd===12)log('PRINT_START: '+Array.from(frame,b=>b.toString(16).padStart(2,'0')).join(' ')+'; JPEG '+new DataView(frame.buffer,frame.byteOffset,frame.byteLength).getUint32(3,true)+' bytes');
    try{const [,response]=await bounded(Promise.all([Promise.resolve().then(()=>tx.writeValueWithResponse(frame)),reply]),12000,'command 0x'+cmd.toString(16));return [response];}
    finally{pending=null;}
   }
