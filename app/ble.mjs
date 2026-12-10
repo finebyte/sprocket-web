@@ -8,9 +8,15 @@ export async function choosePrinter(){
 }
 function bounded(p,ms,label){let timer;return Promise.race([p,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error(label+' timeout')),ms);})]).finally(()=>clearTimeout(timer));}
 function same(a,b){return a.length===b.length&&a.every((v,i)=>v===b[i]);}
-export async function withPrinter(device,operation,log=()=>{}){
- let pending=null,rx,ended=false,armed=false,used=false,supported=false;
- const disconnect=()=>pending?.reject(Error('GATT disconnected'));
+export async function openPrinter(device,log=()=>{},onDisconnect=()=>{}){
+ let pending=null,rx,ended=false,armed=false,supported=false,running=false;
+ function close(){
+  if(ended)return;ended=true;pending?.reject(Error('GATT disconnected'));
+  rx?.removeEventListener('characteristicvaluechanged',notify);
+  device.removeEventListener('gattserverdisconnected',disconnect);
+  if(device.gatt.connected)device.gatt.disconnect();
+ }
+ const disconnect=()=>{if(ended)return;close();onDisconnect();};
  const notify=e=>{
   const v=e.target.value,b=new Uint8Array(v.buffer,v.byteOffset,v.byteLength);
   if(!pending)return;
@@ -43,7 +49,7 @@ export async function withPrinter(device,operation,log=()=>{}){
    pending={resolve,reject,expected,command:cmd};
    if(cmd===12)log('PRINT_START: '+Array.from(frame,b=>b.toString(16).padStart(2,'0')).join(' ')+'; JPEG '+new DataView(frame.buffer,frame.byteOffset,frame.byteLength).getUint32(3,true)+' bytes');
    try{const [,response]=await bounded(Promise.all([Promise.resolve().then(()=>tx.writeValueWithResponse(frame)),reply]),12000,'command 0x'+cmd.toString(16));return [response];}
-   finally{pending=null;}
+   catch(e){close();throw e;}finally{pending=null;}
   }
   async function request(b){return (await exchange([Uint8Array.of(129,...b)]))[0].slice(1);}
   const cfg=await request([10,1,0]);
@@ -61,12 +67,26 @@ export async function withPrinter(device,operation,log=()=>{}){
    log('Status: '+s.battery+'% battery, state '+s.status+', progress '+s.progress+', active job '+(s.job?'yes':'no')+', queue '+s.queue+', list '+s.jobs+' bytes');
    return s;
   }
-  async function print(input,reserve,onProgress){
-   if(used||!supported)throw Error('Unsupported session or already used');
-   readyCheck(await inspect());reserve();used=true;armed=true;
-   try{return await sendPrint(input,exchange,{cap:244,limit:1000,onProgress});}finally{armed=false;}
+  // Each explicit operation may submit at most one print. No overlapping status or print commands.
+  async function run(operation){
+   if(ended||!device.gatt.connected||running)throw Error('Printer session unavailable or busy');
+   running=true;let used=false,active=true;
+   const checkActive=()=>{if(!active||ended)throw Error('Printer operation expired');};
+   async function checkedInspect(){checkActive();return inspect();}
+   async function print(input,reserve,onProgress){
+    checkActive();if(used||!supported)throw Error('Unsupported session or already used');
+    used=true;readyCheck(await inspect());reserve();armed=true;
+    try{return await sendPrint(input,exchange,{cap:244,limit:1000,onProgress});}
+    catch(e){close();throw e;}finally{armed=false;}
+   }
+   try{return await operation({inspect:checkedInspect,print});}
+   finally{active=false;running=false;}
   }
-  return await operation({inspect,print});
- }finally{ended=true;pending=null;rx?.removeEventListener('characteristicvaluechanged',notify);device.removeEventListener('gattserverdisconnected',disconnect);if(device.gatt.connected)device.gatt.disconnect();}
+  return {run,close,get connected(){return !ended&&device.gatt.connected;}};
+ }catch(e){close();throw e;}
+}
+export async function withPrinter(device,operation,log=()=>{}){
+ const session=await openPrinter(device,log);
+ try{return await session.run(operation);}finally{session.close();}
 }
 export function isReady(s){try{readyCheck(s);return s.supported===true;}catch{return false;}}
