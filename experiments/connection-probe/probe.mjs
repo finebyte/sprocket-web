@@ -48,12 +48,13 @@ async function run(useNative){
         return queue.shift();
       })(),5000,'response');
       log('RX command '+hex(body[0])+', length '+body.length);
-      if(body[0]===1) throw Error('Printer rejected command '+hex(bytes[0]));
+      if(body[0]===1) throw Error('Printer rejected command '+hex(bytes[0])+(body.length===3?' (error '+hex(body[2])+')':''));
       if(body[0]!==expected) throw Error('Unexpected response command');
       return body;
     }
     stage='IF_CONFIG'; const cfg=await request([0x0a,0x02],0x0b);
-    if(cfg.length!==7) throw Error('Unexpected configuration response length');
+    if(![7,8].includes(cfg.length)) throw Error('Unexpected configuration response length: '+cfg.length);
+    log('Configuration accepted ('+cfg.length+' bytes; address omitted)');
     stage='CONN_SETUP'; const n=limit(await request([0x24,0x00,0x10],0x25)); log('Negotiated target size: '+n+' bytes');
     stage='RD_STATUS'; const pct=battery(await request([0x08,0x03],0x09)); log('Battery: '+pct+'%'); log('Connection and status read succeeded. Verify battery against HP app and repeat connection.');
   }catch(e){log(stage+': '+(e.name || 'Error')+': '+String(e.message).replace(/(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}/gi,'[redacted address]'));}
