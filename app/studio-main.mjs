@@ -1,12 +1,13 @@
 import {NEUTRAL,SCAN_PROFILE,geometry} from './image.mjs';
 import {DEFAULT,EDIT,cells,renderSheet} from './studio.mjs';
-import {choosePrinter,withPrinter,isReady} from './ble.mjs';
+import {choosePrinter,openPrinter,isReady} from './ble.mjs';
 import {KEY,LOCK,ACCEPTED,UNKNOWN} from './ledger.mjs';
 import {profiles,lastPrinter,profile,rememberPrinter,saveCalibration,pending,reserveJob,markAccepted,history,resolveJob,templates,saveTemplate,deleteTemplate} from './storage.mjs';
 import {simulatePrint} from '../experiments/dry-run/virtual.mjs';
 const $=id=>document.getElementById(id), store=localStorage;
 let s={...DEFAULT},items=Array.from({length:4},()=>({file:null,edit:{...EDIT}})),slot=0;
 let undo=[],redo=[],encoded=null,objectUrl=null,renderVersion=0,renderTimer=null,busy=false,printing=false,device=null,selectedId=null,permitted=[],installEvent=null,drag=null,needsReselect=false;
+let connectionLease=null,pollPromise=null;
 const log=t=>{$('log').textContent+=new Date().toISOString()+' '+t+'\n';};
 const result=t=>{$('result').textContent=t;log(t);};
 const errorText=e=>String(e?.message??e).replace(/(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}/gi,'[redacted address]');
@@ -24,7 +25,7 @@ function restoreDirection(from,to){if(busy||!from.length)return;to.push(snapshot
 function controls(){
  const prev=attempt(),can=hardwareOK(),photoMode=s.kind==='photo'||s.kind==='collage';
  $('print').disabled=busy||!encoded?.complete||!!(prev&&!settledCandidate(prev))||!can;$('download').disabled=busy||!encoded?.complete;$('simulate').disabled=busy||!encoded?.complete;
- $('check').disabled=busy||!can;$('printerOpen').disabled=busy;$('options').disabled=busy;$('choose').disabled=busy||!photoMode;$('photo').disabled=busy;
+ $('check').disabled=busy||!can;$('check').textContent=connectionLease?.session?.connected?'Refresh status':'Connect printer';$('disconnect').disabled=busy||!connectionLease?.session?.connected;$('printerOpen').disabled=busy;$('options').disabled=busy;$('choose').disabled=busy||!photoMode;$('photo').disabled=busy;
  $('left').disabled=$('right').disabled=busy||!photoMode||!items[slot]?.file;$('undo').disabled=busy||!undo.length;$('redo').disabled=busy||!redo.length;
  $('recovery').hidden=!prev;
  if(prev){
@@ -103,34 +104,80 @@ $('download').onclick=()=>{if(!encoded?.complete||busy)return;const a=document.c
 function setCalForm(){const p=currentProfile();$('calEnabled').checked=p.enabled;for(const k of ['sx','sy','dx','dy'])$(k).value=p.cal[k];$('calPanel').disabled=!selectedId||busy;}
 function refreshDeviceList(){const el=$('deviceList');el.replaceChildren(new Option('Select a printer',''));try{for(const p of profiles(store))el.add(new Option(p.name+(permitted.some(d=>d.id===p.id)?'':' (permission needed)'),p.id));}catch(e){log(errorText(e));}el.value=selectedId??'';setCalForm();}
 async function refreshPermitted(){try{if(navigator.bluetooth?.getDevices)permitted=await navigator.bluetooth.getDevices();}catch{permitted=[];}}
-function setDevice(d){const changed=selectedId!==d.id;needsReselect=false;device=d;selectedId=d.id;rememberPrinter(store,d.id,d.name);if(!permitted.some(x=>x.id===d.id))permitted.push(d);
- $('printer').textContent=d.name||'HP Sprocket 200';$('statusDetail').textContent='Selected · not connected. Readiness checked before each print.';refreshDeviceList();if(changed)render();return changed;}
+function setDevice(d){const changed=selectedId!==d.id;if(changed)stopConnection();needsReselect=false;device=d;selectedId=d.id;rememberPrinter(store,d.id,d.name);if(!permitted.some(x=>x.id===d.id))permitted.push(d);
+ if(!connectionLease?.session?.connected){$('printer').textContent=d.name||'HP Sprocket 200';$('statusDetail').textContent='Selected · not connected. Readiness checked before each print.';}refreshDeviceList();if(changed)render();return changed;}
 async function ensureDevice(){if(needsReselect)return setDevice(await choosePrinter());if(device&&device.id===selectedId)return false;const d=permitted.find(x=>x.id===selectedId);if(d){device=d;return false;}return setDevice(await choosePrinter());}
 $('printerOpen').onclick=async()=>{if(busy)return;await refreshPermitted();refreshDeviceList();$('printerDialog').showModal();};
 $('addDevice').onclick=async()=>{if(busy)return;try{setDevice(await choosePrinter());$('deviceMessage').textContent='Printer selected. Save its own alignment correction below.';}catch(e){$('deviceMessage').textContent=errorText(e);}};
 $('useDevice').onclick=()=>{try{const id=$('deviceList').value,d=permitted.find(x=>x.id===id);if(!d){$('deviceMessage').textContent='Permission needed. Use Find printer and select it again.';return;}setDevice(d);$('deviceMessage').textContent='Printer selected.';}catch(e){$('deviceMessage').textContent=errorText(e);}};
 $('preset').onclick=()=>{for(const k of ['sx','sy','dx','dy'])$(k).value=SCAN_PROFILE[k];$('calEnabled').checked=true;};$('resetCal').onclick=()=>{for(const k of ['sx','sy','dx','dy'])$(k).value=NEUTRAL[k];$('calEnabled').checked=false;};
 $('saveCal').onclick=()=>{try{const c=Object.fromEntries(['sx','sy','dx','dy'].map(k=>[k,$(k).value.trim()===''?NaN:Number($(k).value)]));saveCalibration(store,selectedId,$('calEnabled').checked,c);$('deviceMessage').textContent='Alignment correction saved for this printer.';render();}catch(e){$('deviceMessage').textContent=errorText(e);}};
-function displayStatus(st){$('printer').textContent=(device?.name||'Sprocket')+' · '+st.battery+'%';let msg=isReady(st)?'Ready':st.battery<30?'Charge printer':!st.supported?'Unsupported session':st.status===3||st.status===16?'Possible paper issue — check tray':st.job||st.jobs?'Printer has a job — wait':'Printer not ready — inspect status';$('statusDetail').textContent=msg+' · last checked '+new Date().toLocaleTimeString()+'. Connection closes after operation.';}
+function displayStatus(st){$('printer').textContent=(device?.name||'Sprocket')+' · '+st.battery+'%';let msg=isReady(st)?'Ready':st.battery<30?'Charge printer':!st.supported?'Unsupported session':st.status===3||st.status===16?'Possible paper issue — check tray':st.job||st.jobs?'Printer has a job — wait':'Printer not ready — inspect status';$('statusDetail').textContent='Connected · '+msg+' · checked '+new Date().toLocaleTimeString();controls();}
 function progress(n,t){$('progress').hidden=false;$('progress').value=n/t;$('result').textContent='Sending image… '+Math.round(n/t*100)+'%';}
-async function locked(action,{reviewChanged=false}={}){
- if(busy)return;busy=true;controls();$('progress').hidden=true;$('result').textContent='Connecting to printer…';
+function stopConnection(){
+ const lease=connectionLease;if(!lease)return;
+ lease.cancelled=true;lease.session?.close();lease.release();
+}
+function connectionUnavailable(message){
+ needsReselect=true;device=null;$('printer').textContent='Printer unavailable';
+ $('statusDetail').textContent='Disconnected · switch on the printer and connect again.';log(message);controls();
+}
+async function persistentSession(){
+ if(connectionLease?.session?.connected&&!connectionLease.cancelled)return connectionLease.session;
+ if(connectionLease)await connectionLease.finished;
+ const target=device;
+ let release,resolveReady,rejectReady;
+ const hold=new Promise(r=>{release=r;});
+ const ready=new Promise((r,j)=>{resolveReady=r;rejectReady=j;});
+ const lease={session:null,release,cancelled:false,finished:null};connectionLease=lease;
+ // Hold the same origin-wide lock for the lifetime of the GATT session.
+ // Other tabs and historical live-print page cannot send a concurrent job.
+ lease.finished=navigator.locks.request(LOCK,{ifAvailable:true},async lock=>{
+  if(!lock)throw Error('Printer in use by another tab. Disconnect it there first.');
+  try{
+   lease.session=await openPrinter(target,log,()=>{
+    if(connectionLease===lease&&!lease.cancelled){connectionUnavailable('Bluetooth connection lost. No automatic print retry.');lease.release();}
+   });
+   if(lease.cancelled)throw Error('Connection cancelled');
+   resolveReady(lease.session);await hold;
+  }finally{lease.session?.close();}
+ }).catch(rejectReady).finally(()=>{if(connectionLease===lease){connectionLease=null;controls();}});
+ return ready;
+}
+async function locked(action,{reviewChanged=false,rememberedOnly=false}={}){
+ if(busy)return;busy=true;controls();$('progress').hidden=true;$('result').textContent=connectionLease?.session?.connected?'Checking printer…':'Connecting to printer…';
  try{
-  const changed=await ensureDevice();
-  if(reviewChanged&&changed){result('Printer selected. Review the updated preview and press Print again.');return;}
-  await navigator.locks.request(LOCK,{ifAvailable:true},async lock=>{if(!lock)throw Error('Another printer operation is active.');await withPrinter(device,action,log);});
+  if(pollPromise)await pollPromise;
+  const changed=rememberedOnly?false:await ensureDevice();
+  if(!device)throw Error('Select a printer first.');
+  const session=await persistentSession();
+  if(reviewChanged&&changed){await session.run(async p=>displayStatus(await p.inspect()));result('Printer selected. Review the updated preview and press Print again.');return;}
+  await session.run(action);
  }catch(e){
   const message=errorText(e);
-  if(/no longer in range|not in range|gatt disconnect|gatt connect|networkerror|device disconnected/i.test(message)||e?.name==='NetworkError'){
-   device=null;needsReselect=true;
-   $('printer').textContent='Printer unavailable';
-   $('statusDetail').textContent='Switch on the printer, keep it nearby and close other printer apps. Check printer will open Bluetooth selection again.';
-   result('Cannot reach the printer. No automatic retry. Switch it on, then use Check printer to select it again.');log(message);
+  if(/no longer in range|not in range|gatt disconnect|gatt connect|networkerror|device disconnected|command 0x[0-9a-f]+ timeout|session unavailable/i.test(message)||e?.name==='NetworkError'){
+   stopConnection();connectionUnavailable(message);
+   result('Cannot reach the printer. No automatic retry. Switch it on, then use Connect printer to select it again.');
   }else{result(message);}
+ }finally{
+  if(connectionLease?.session&&!connectionLease.session.connected){stopConnection();connectionUnavailable('Printer session closed after an unsuccessful command.');}
+  busy=false;controls();
  }
- finally{busy=false;controls();}
 }
 $('check').onclick=()=>locked(async p=>{displayStatus(await p.inspect());result('Printer checked. No print sent.');});
+$('disconnect').onclick=()=>{
+ if(busy)return;stopConnection();$('printer').textContent=device?.name||'Printer disconnected';$('statusDetail').textContent='Disconnected · connect again when needed.';controls();
+};
+// Only read-only status commands, only while visible, and never during a print/other operation.
+setInterval(()=>{
+ const lease=connectionLease;if(busy||pollPromise||document.hidden||document.querySelector('dialog[open]')||!lease?.session?.connected||lease.cancelled)return;
+ pollPromise=(async()=>{
+  try{await lease.session.run(async p=>{const st=await p.inspect();if(connectionLease===lease&&!lease.cancelled)displayStatus(st);});}
+  catch(e){if(connectionLease===lease&&!lease.cancelled){stopConnection();connectionUnavailable(errorText(e));}}
+  finally{pollPromise=null;}
+ })();
+},20000);
+window.addEventListener('pagehide',stopConnection);
 $('simulate').onclick=async()=>{if(busy||!encoded?.complete)return;const bytes=encoded.bytes;busy=true;controls();try{const r=await simulatePrint(bytes,{onProgress:progress});result(r.outcome==='simulated transfer complete'?'Simulation passed: '+r.received+' bytes matched exactly. No paper used.':'Simulation stopped: '+r.error);}catch(e){result(errorText(e));}finally{busy=false;controls();}};
 $('print').onclick=()=>{if(busy||!encoded?.complete||(attempt()&&!settledCandidate(attempt()))||!hardwareOK())return;const bytes=encoded.bytes,kind=s.kind;
  locked(async p=>{
@@ -163,5 +210,5 @@ window.addEventListener('beforeunload',e=>{if(printing){e.preventDefault();e.ret
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installEvent=e;$('install').hidden=false;});$('install').onclick=async()=>{if(installEvent){await installEvent.prompt();installEvent=null;$('install').hidden=true;}};
 if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(e=>log('Offline registration: '+errorText(e)));
 try{selectedId=lastPrinter(store);if(selectedId){$('printer').textContent=profile(store,selectedId).name;$('statusDetail').textContent='Remembered printer · not connected.';}}catch{}
-refreshPermitted().then(()=>{if(!device&&selectedId)device=permitted.find(d=>d.id===selectedId)??null;refreshDeviceList();});
+refreshPermitted().then(()=>{if(!device&&selectedId&&!busy)device=permitted.find(d=>d.id===selectedId)??null;refreshDeviceList();if(device&&!busy&&!connectionLease&&!document.hidden)locked(async p=>{displayStatus(await p.inspect());result('Remembered printer connected. No print sent.');},{rememberedOnly:true});});
 refreshTemplates();sync();render();
