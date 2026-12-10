@@ -56,10 +56,10 @@ function sync(){
 }
 async function render(){
  clearTimeout(renderTimer);const n=++renderVersion;encoded=null;controls();
- if(s.kind==='photo'&&!items[0].file){$('preview').hidden=true;$('empty').hidden=false;$('imageInfo').textContent='Drop, paste or choose a photo. No connection needed.';return;}
+ if(s.kind==='photo'&&!items[0].file){$('preview').hidden=true;$('empty').hidden=false;$('drop').classList.remove('loaded');$('imageInfo').textContent='Drop, paste or choose a photo. No connection needed.';return;}
  $('imageInfo').textContent='Preparing preview…';
  try{const out=await renderSheet(items,s,cal());if(n!==renderVersion)return;
-  encoded=out;if(objectUrl)URL.revokeObjectURL(objectUrl);objectUrl=URL.createObjectURL(out.blob);$('preview').src=objectUrl;$('preview').hidden=false;$('empty').hidden=true;
+  encoded=out;if(objectUrl)URL.revokeObjectURL(objectUrl);objectUrl=URL.createObjectURL(out.blob);$('preview').src=objectUrl;$('preview').hidden=false;$('empty').hidden=true;$('drop').classList.add('loaded');
   $('imageInfo').textContent=(out.complete?'Ready · ':'Add missing content · ')+Math.round(out.bytes.length/1024)+' KB · exact 640 × 1002 JPEG';
  }catch(e){if(n===renderVersion){$('imageInfo').textContent=errorText(e);$('preview').hidden=true;$('empty').hidden=false;}}
  finally{if(n===renderVersion)controls();}
@@ -124,7 +124,7 @@ function connectionUnavailable(message){
 }
 async function persistentSession(){
  if(connectionLease?.session?.connected&&!connectionLease.cancelled)return connectionLease.session;
- if(connectionLease)await connectionLease.finished;
+ if(connectionLease){stopConnection();await connectionLease.finished;}
  const target=device;
  let release,resolveReady,rejectReady;
  const hold=new Promise(r=>{release=r;});
