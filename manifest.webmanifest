@@ -1,0 +1,18 @@
+{
+  "name": "Sprocket Web",
+  "short_name": "Sprocket",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f3f5f4",
+  "theme_color": "#143b43",
+  "icons": [
+    {
+      "src": "app/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
