@@ -1,8 +1,8 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sprocket 200 BLE probe v0.5</title>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sprocket 200 BLE probe v0.6</title>
 <style>body{font:16px system-ui;max-width:760px;margin:3rem auto;padding:0 1rem;line-height:1.5}button{font:inherit;padding:.7rem 1rem;margin:.3rem}pre{white-space:pre-wrap;background:#eee;color:#222;padding:1rem;border-radius:8px}</style></head>
-<body><h1>Sprocket 200 BLE probe v0.5</h1><p>Switch on the printer, close the HP app and any other probe tabs. Select your Sprocket in the Bluetooth chooser. This uses Bluetooth Low Energy rather than the macOS serial port. No print or persistent settings commands are sent.</p>
-<button id="connect">Connect via BLE and read status</button><button id="disconnect" disabled>Disconnect</button><button id="copy">Copy diagnostic log</button><p><a href="../connection-probe/">Original serial probe</a></p><pre id="log" aria-live="polite"></pre>
+<body><h1>Sprocket 200 BLE probe v0.6</h1><p>Switch on the printer, close the HP app and any other probe tabs. Select your Sprocket in the Bluetooth chooser. This uses Bluetooth Low Energy rather than the macOS serial port. No print or persistent settings commands are sent.</p>
+<button id="connect">Connect via BLE and read status</button><button id="scan">Scan all nearby BLE devices</button><button id="disconnect" disabled>Disconnect</button><button id="copy">Copy diagnostic log</button><p><a href="../connection-probe/">Original serial probe</a></p><pre id="log" aria-live="polite"></pre>
 <script type="module">
 const SERVICE='6822d239-7b61-4718-bdc1-189221946209';
 const TX='6822d239-7b61-4718-bdc1-de55b3f9051e';
@@ -10,15 +10,18 @@ const RX='6822d239-7b61-4718-bdc1-772fa9983658';
 const byId=id=>document.getElementById(id), connect=byId('connect'), disconnect=byId('disconnect'), output=byId('log');
 const log=t=>{output.textContent+=new Date().toISOString()+' '+t+'\n';};
 const hex=n=>'0x'+n.toString(16).padStart(2,'0');
+const scan=byId('scan');
 let active=null;
 function bounded(p,ms,stage){let timer;return Promise.race([p,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error(stage+' timeout')),ms);})]).finally(()=>clearTimeout(timer));}
 byId('copy').onclick=async()=>{try{await navigator.clipboard.writeText(output.textContent);}catch{log('Copy manually from the log.');}};
 disconnect.onclick=()=>{if(active){active.cancelled=true;active.pending?.reject(Error('Cancelled'));active.device?.gatt.disconnect();}};
-connect.onclick=async()=>{
+connect.onclick=()=>run(false);
+scan.onclick=()=>run(true);
+async function run(unfiltered){
  if(active)return;
  output.textContent='';
  if(!navigator.bluetooth){log('Web Bluetooth unavailable. Use desktop Chrome over HTTPS.');return;}
- const s={cancelled:false,pending:null};active=s;connect.disabled=true;disconnect.disabled=false;
+ const s={cancelled:false,pending:null};active=s;connect.disabled=true;scan.disabled=true;disconnect.disabled=false;
  let stage='chooser';
  const check=()=>{if(s.cancelled)throw Error('Cancelled');};
  const onDisconnect=()=>{log('GATT disconnected');s.pending?.reject(Error('GATT disconnected'));};
@@ -51,8 +54,10 @@ connect.onclick=async()=>{
   }finally{s.pending=null;}
  }
  try{
-  s.device=await navigator.bluetooth.requestDevice({filters:[{services:[SERVICE]},{namePrefix:'HP Sprocket 200'}],optionalServices:[SERVICE]});
-  check();log('BLE device selected');
+  s.device=await navigator.bluetooth.requestDevice(unfiltered ? {acceptAllDevices:true,optionalServices:[SERVICE]} : {filters:[{services:[SERVICE]},{namePrefix:'HP Sprocket 200'},{namePrefix:'HP sprocket 200'}],optionalServices:[SERVICE]});
+  check();
+  if(unfiltered && !window.confirm('Confirm you selected the HP Sprocket, not another device. No commands are sent unless its printer service is found.')) throw Error('Cancelled');
+  log('BLE device selected ('+(unfiltered?'unfiltered':'filtered')+' scan)');
   s.device.addEventListener('gattserverdisconnected',onDisconnect);
   stage='GATT connect';
   const connection=s.device.gatt.connect();
@@ -87,7 +92,7 @@ connect.onclick=async()=>{
   s.rx?.removeEventListener('characteristicvaluechanged',onNotify);
   s.device?.removeEventListener('gattserverdisconnected',onDisconnect);
   if(s.device?.gatt.connected){s.device.gatt.disconnect();log('GATT closed');}
-  active=null;connect.disabled=false;disconnect.disabled=true;
+  active=null;connect.disabled=false;scan.disabled=false;disconnect.disabled=true;
  }
 };
 </script></body></html>
