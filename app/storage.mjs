@@ -21,10 +21,14 @@ export function reserveJob(storage,{printerId,printerName,kind,bytes,now=new Dat
  // Metadata first; a crash before begin cannot send a job. Global old lock retained.
  save(storage,PENDING,{id,printerId,printerName,kind,bytes,at:now,sheets:1});begin(storage);
 }
-export function markAccepted(storage){accepted(storage);}
+export function markAccepted(storage,now=new Date().toISOString()){const job=pending(storage);if(job?.state!==UNKNOWN||!job.meta)throw Error('Missing pending job');save(storage,PENDING,{...job.meta,acceptedAt:now});accepted(storage);}
 export function history(storage){return read(storage,HISTORY,[]);}
 export function resolveJob(storage,{printerId,printerName,ready,confirmed,outcome,legacyConfirmed=false,now=new Date().toISOString()}){
- const job=pending(storage);if(!job||!ready||!confirmed||!['printed','not-printed'].includes(outcome))throw Error('Verify physical outcome and idle empty queue first.');
+ const job=pending(storage);if(!job||!ready||!['printed','not-printed','accepted-idle'].includes(outcome))throw Error('Verify idle empty queue first.');
+ if(outcome==='accepted-idle'){
+  if(job.state!==ACCEPTED||!job.meta||job.meta.printerId!==printerId)throw Error('Only an accepted transfer on the same printer can be cleared automatically.');
+  if(job.meta.acceptedAt&&(!Number.isFinite(Date.parse(job.meta.acceptedAt))||Date.parse(now)-Date.parse(job.meta.acceptedAt)<10000))throw Error('Allow the previous photo to finish ejecting, then print again.');
+ }else if(!confirmed)throw Error('Confirm the physical outcome first.');
  if(job.meta?.printerId!==printerId && (job.meta||!legacyConfirmed||job.state!==ACCEPTED))throw Error('Select the same printer as the previous job.');
  if(outcome==='not-printed'&&job.state!==UNKNOWN&&job.state!==ACCEPTED)throw Error('Unknown attempt state');
  if(![UNKNOWN,ACCEPTED].includes(job.state))throw Error('Unknown attempt state');
