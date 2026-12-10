@@ -53,22 +53,26 @@ export function makeVirtualPrinter({cap=244,limit=1000,fault="",faultAt=1}={}) {
  return {exchange,inspect:()=>({bytes:file?.slice(0,received),received,completed,writes,started})};
 }
 
-export async function simulatePrint(jpeg,{cap=244,limit=1000,chunk, fault="",faultAt=1,onProgress=()=>{}}={}){
+export async function sendPrint(jpeg,exchange,{cap=244,limit=1000,chunk,onProgress=()=>{}}={}){
  if(!(jpeg instanceof Uint8Array)||jpeg.length<4||jpeg[0]!==255||jpeg[1]!==216||jpeg.at(-2)!==255||jpeg.at(-1)!==217)throw Error("Expected JPEG markers");
- // Deliberate default: single GATT frame per logical command, no speculative multi-frame ACK behavior.
  const size=chunk??Math.min(cap-3,limit-2);
  if(!Number.isInteger(size)||size<1||size>limit-2)throw Error("Invalid chunk size");
+ const call=async b=>assemble(await exchange(fragment(b,cap)));
+ const start=await call(startMessage(jpeg.length));
+ if(start.length!==4||start[0]!==13||start[1]===0)throw Error("Unexpected start response");
+ const handle=start[1];let offset=0;
+ while(offset<jpeg.length){
+  const data=jpeg.slice(offset,offset+size);
+  offset=decodeAck(await call(Uint8Array.of(14,handle,...data)),handle,offset+data.length,jpeg.length);
+  onProgress(offset,jpeg.length);
+ }
+ return offset;
+}
+
+export async function simulatePrint(jpeg,{cap=244,limit=1000,chunk,fault="",faultAt=1,onProgress=()=>{}}={}){
  const peer=makeVirtualPrinter({cap,limit,fault,faultAt});
- const call=async b=>assemble(await peer.exchange(fragment(b,cap)));
  try{
-  const start=await call(startMessage(jpeg.length));
-  if(start.length!==4||start[0]!==13||start[1]===0)throw Error("Unexpected start response");
-  const handle=start[1];let offset=0;
-  while(offset<jpeg.length){
-   const data=jpeg.slice(offset,offset+size);
-   offset=decodeAck(await call(Uint8Array.of(14,handle,...data)),handle,offset+data.length,jpeg.length);
-   onProgress(offset,jpeg.length);
-  }
+  await sendPrint(jpeg,peer.exchange,{cap,limit,chunk,onProgress});
   const result=peer.inspect();
   if(!result.completed||result.bytes.length!==jpeg.length||!result.bytes.every((v,i)=>v===jpeg[i]))throw Error("Reconstructed image mismatch");
   return {...result,outcome:"simulated transfer complete"};
