@@ -15,7 +15,7 @@ try{
  browser=await chromium.launch({headless:true});
  const context=await browser.newContext({serviceWorkers:'block'});
  await context.addInitScript(()=>{
-  const mock={calls:[],device:'printer-A',fail:false};
+  const mock={calls:[],device:'printer-A',fail:false,outOfRange:false,chooserCalls:0};
   window.fake=mock;
   const make=id=>{
    const d=new EventTarget(),rx=new EventTarget();
@@ -35,11 +35,11 @@ try{
     else throw Error('Unexpected command');
    }};
    const service={getCharacteristic:async uuid=>uuid.endsWith('de55b3f9051e')?tx:rx};
-   d.gatt={connected:false,connect:async()=>{d.gatt.connected=true;return {getPrimaryService:async()=>service};},disconnect:()=>{d.gatt.connected=false;d.dispatchEvent(new Event('gattserverdisconnected'));}};
+   d.gatt={connected:false,connect:async()=>{if(mock.outOfRange)throw new DOMException('Bluetooth Device is no longer in range.','NetworkError');d.gatt.connected=true;return {getPrimaryService:async()=>service};},disconnect:()=>{d.gatt.connected=false;d.dispatchEvent(new Event('gattserverdisconnected'));}};
    return d;
   };
   const a=make('printer-A'),b=make('printer-B');
-  Object.defineProperty(navigator,'bluetooth',{configurable:true,value:{requestDevice:async()=>mock.device==='printer-A'?a:b,getDevices:async()=>[a,b]}});
+  Object.defineProperty(navigator,'bluetooth',{configurable:true,value:{requestDevice:async()=>{mock.chooserCalls++;return mock.device==='printer-A'?a:b;},getDevices:async()=>[a,b]}});
  });
  const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto('http://127.0.0.1:8765/');
@@ -74,5 +74,14 @@ try{
  await page.locator('#printerOpen').click();await page.locator('#preset').click();await page.locator('#saveCal').click();await page.waitForFunction(()=>document.getElementById('deviceMessage').textContent.includes('saved'));
  await page.evaluate(()=>fake.device='printer-B');await page.locator('#addDevice').click();await page.waitForFunction(()=>document.getElementById('deviceList').selectedOptions[0]?.textContent.includes('printer-B'));assert.equal(await page.locator('#sx').inputValue(),'100');
  await page.locator('#deviceList').selectOption('printer-A');await page.locator('#useDevice').click();assert.equal(await page.locator('#sx').inputValue(),'96');
+ await page.locator('#printerDialog button[value=cancel]').click();
+ await page.evaluate(()=>{fake.device='printer-A';fake.outOfRange=true;});
+ const before=await page.evaluate(()=>({choosers:fake.chooserCalls,writes:fake.calls.filter(c=>c===12||c===14).length}));
+ await page.locator('#check').click();await page.waitForFunction(()=>document.getElementById('result').textContent.includes('Cannot reach the printer'));
+ assert.match(await page.locator('#printer').textContent(),/unavailable/);
+ await page.evaluate(()=>fake.outOfRange=false);
+ await page.locator('#check').click();await page.waitForFunction(()=>document.getElementById('result').textContent.includes('Printer checked'));
+ assert.equal(await page.evaluate(()=>fake.chooserCalls),before.choosers+1);
+ assert.equal(await page.evaluate(()=>fake.calls.filter(c=>c===12||c===14).length),before.writes);
  assert.deepEqual(errors,[]);console.log('Browser flow passed; independent QR decoder passed; zero physical printer writes.');
 }finally{await browser?.close();server.kill();}
