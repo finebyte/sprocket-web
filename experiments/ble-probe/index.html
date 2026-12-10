@@ -1,8 +1,8 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sprocket 200 BLE probe v0.6</title>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sprocket 200 BLE probe v0.7</title>
 <style>body{font:16px system-ui;max-width:760px;margin:3rem auto;padding:0 1rem;line-height:1.5}button{font:inherit;padding:.7rem 1rem;margin:.3rem}pre{white-space:pre-wrap;background:#eee;color:#222;padding:1rem;border-radius:8px}</style></head>
-<body><h1>Sprocket 200 BLE probe v0.6</h1><p>Switch on the printer, close the HP app and any other probe tabs. Select your Sprocket in the Bluetooth chooser. This uses Bluetooth Low Energy rather than the macOS serial port. No print or persistent settings commands are sent.</p>
-<button id="connect">Connect via BLE and read status</button><button id="scan">Scan all nearby BLE devices</button><button id="disconnect" disabled>Disconnect</button><button id="copy">Copy diagnostic log</button><p><a href="../connection-probe/">Original serial probe</a></p><pre id="log" aria-live="polite"></pre>
+<body><h1>Sprocket 200 BLE probe v0.7</h1><p>Switch on the printer, close the HP app and any other probe tabs. Select your Sprocket in the Bluetooth chooser. This uses Bluetooth Low Energy rather than the macOS serial port. No print or persistent settings commands are sent.</p>
+<button id="connect">Connect via BLE and read status</button><button id="scan">Scan all nearby BLE devices</button><button id="disconnect" disabled>Disconnect</button><button id="copy">Copy diagnostic log</button><p><a href="../connection-probe/">Original serial probe</a> · <a href="../dry-run/">Paper-free virtual print lab</a></p><pre id="log" aria-live="polite"></pre>
 <script type="module">
 const SERVICE='6822d239-7b61-4718-bdc1-189221946209';
 const TX='6822d239-7b61-4718-bdc1-de55b3f9051e';
@@ -40,6 +40,7 @@ async function run(unfiltered){
   s.pending.resolve(body);
  };
  async function request(bytes,expected){
+  if(![0x0a,0x24,0x08,0x2c].includes(bytes[0]))throw Error('Read-only probe: command blocked');
   check();
   if(s.pending)throw Error('Request already active');
   let resolve,reject;
@@ -85,7 +86,19 @@ async function run(unfiltered){
   const battery=await request([0x08,0x03],0x09);
   if(battery.length!==3||battery[1]!==3||battery[2]>100)throw Error('Unexpected battery response shape');
   log('Battery: '+battery[2]+'%');
-  log('BLE battery status read succeeded. Verify against HP app and repeat connection.');
+  log('BLE battery status read succeeded.');
+  for(const [tag,name,width] of [[2,'Print status',1],[4,'Print progress',1],[5,'Current job ID',2],[7,'Queue status',1]]){
+   stage='RD_STATUS '+name;
+   const b=await request([8,tag],9);
+   if(b.length!==2+width||b[1]!==tag)throw Error('Unexpected status response shape');
+   const value=b[2]+(width===2?256*b[3]:0);
+   if(tag===5)log(name+': '+(value===0?'zero':'nonzero')+' (ID omitted)');
+   else log(name+': '+value+(tag===2?(value===1?' (idle candidate)':value===3||value===16?' (possible paper out)':' (not idle or unknown)'):''));
+  }
+  stage='LIST_JOBS';
+  const jobs=await request([0x2c],0x2d);
+  log('List jobs: '+(jobs.length-1)+' payload bytes; '+(jobs.length===1?'empty payload': 'job data present or sentinel; interpretation pending'));
+  log('Read-only checks complete; no readiness guarantee until queue/status meanings are validated.');
  }catch(e){log(stage+': '+(e.name||'Error')+': '+String(e.message).replace(/(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}/gi,'[redacted address]'));}
  finally{
   s.cancelled=true;s.pending=null;
