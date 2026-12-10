@@ -13,3 +13,6 @@ See [research](docs/research.md), [architecture](docs/architecture.md), [protoco
 
 ## Paper budget
 Aim for one useful photo as the only dedicated physical acceptance attempt; a second requires fresh operator approval and passing paper-free regression tests. No automatic retries or live print commands in dry-run. See [paper-conserving test gates](docs/hardware-testing.md).
+
+## Paper-free development lab
+[BLE v0.7 hardware status probe](https://finebyte.github.io/sprocket-web/experiments/ble-probe/?v=7) and [virtual print lab](https://finebyte.github.io/sprocket-web/experiments/dry-run/). The lab can encode and preview a real photo, simulate a print, reconstruct identical bytes and inject faults. It has no hardware transport. No live printing implemented or enabled. The 26 virtual checks passed in an isolated JavaScript execution during development; committed Node tests and browser UI require separate verification. Multi-frame flow-control and the physical printer response formats are not yet proven. Default virtual file writes use single BLE frames; actual safe browser frame size is unknown. No paper consumed.
