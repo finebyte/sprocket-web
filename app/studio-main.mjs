@@ -6,7 +6,7 @@ import {profiles,lastPrinter,profile,rememberPrinter,saveCalibration,pending,res
 import {simulatePrint} from '../experiments/dry-run/virtual.mjs';
 const $=id=>document.getElementById(id), store=localStorage;
 let s={...DEFAULT},items=Array.from({length:4},()=>({file:null,edit:{...EDIT}})),slot=0;
-let undo=[],redo=[],encoded=null,objectUrl=null,renderVersion=0,renderTimer=null,busy=false,printing=false,device=null,selectedId=null,permitted=[],installEvent=null,drag=null;
+let undo=[],redo=[],encoded=null,objectUrl=null,renderVersion=0,renderTimer=null,busy=false,printing=false,device=null,selectedId=null,permitted=[],installEvent=null,drag=null,needsReselect=false;
 const log=t=>{$('log').textContent+=new Date().toISOString()+' '+t+'\n';};
 const result=t=>{$('result').textContent=t;log(t);};
 const errorText=e=>String(e?.message??e).replace(/(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}/gi,'[redacted address]');
@@ -101,9 +101,9 @@ $('download').onclick=()=>{if(!encoded?.complete||busy)return;const a=document.c
 function setCalForm(){const p=currentProfile();$('calEnabled').checked=p.enabled;for(const k of ['sx','sy','dx','dy'])$(k).value=p.cal[k];$('calPanel').disabled=!selectedId||busy;}
 function refreshDeviceList(){const el=$('deviceList');el.replaceChildren(new Option('Select a printer',''));try{for(const p of profiles(store))el.add(new Option(p.name+(permitted.some(d=>d.id===p.id)?'':' (permission needed)'),p.id));}catch(e){log(errorText(e));}el.value=selectedId??'';setCalForm();}
 async function refreshPermitted(){try{if(navigator.bluetooth?.getDevices)permitted=await navigator.bluetooth.getDevices();}catch{permitted=[];}}
-function setDevice(d){const changed=selectedId!==d.id;device=d;selectedId=d.id;rememberPrinter(store,d.id,d.name);if(!permitted.some(x=>x.id===d.id))permitted.push(d);
+function setDevice(d){const changed=selectedId!==d.id;needsReselect=false;device=d;selectedId=d.id;rememberPrinter(store,d.id,d.name);if(!permitted.some(x=>x.id===d.id))permitted.push(d);
  $('printer').textContent=d.name||'HP Sprocket 200';$('statusDetail').textContent='Selected · not connected. Readiness checked before each print.';refreshDeviceList();if(changed)render();return changed;}
-async function ensureDevice(){if(device&&device.id===selectedId)return false;const d=permitted.find(x=>x.id===selectedId);if(d){device=d;return false;}return setDevice(await choosePrinter());}
+async function ensureDevice(){if(needsReselect)return setDevice(await choosePrinter());if(device&&device.id===selectedId)return false;const d=permitted.find(x=>x.id===selectedId);if(d){device=d;return false;}return setDevice(await choosePrinter());}
 $('printerOpen').onclick=async()=>{if(busy)return;await refreshPermitted();refreshDeviceList();$('printerDialog').showModal();};
 $('addDevice').onclick=async()=>{if(busy)return;try{setDevice(await choosePrinter());$('deviceMessage').textContent='Printer selected. Save its own alignment correction below.';}catch(e){$('deviceMessage').textContent=errorText(e);}};
 $('useDevice').onclick=()=>{try{const id=$('deviceList').value,d=permitted.find(x=>x.id===id);if(!d){$('deviceMessage').textContent='Permission needed. Use Find printer and select it again.';return;}setDevice(d);$('deviceMessage').textContent='Printer selected.';}catch(e){$('deviceMessage').textContent=errorText(e);}};
@@ -117,7 +117,15 @@ async function locked(action,{reviewChanged=false}={}){
   const changed=await ensureDevice();
   if(reviewChanged&&changed){result('Printer selected. Review the updated preview and press Print again.');return;}
   await navigator.locks.request(LOCK,{ifAvailable:true},async lock=>{if(!lock)throw Error('Another printer operation is active.');await withPrinter(device,action,log);});
- }catch(e){device=null;result(errorText(e));}
+ }catch(e){
+  const message=errorText(e);
+  if(/no longer in range|not in range|gatt disconnect|gatt connect|networkerror|device disconnected/i.test(message)||e?.name==='NetworkError'){
+   device=null;needsReselect=true;
+   $('printer').textContent='Printer unavailable';
+   $('statusDetail').textContent='Switch on the printer, keep it nearby and close other printer apps. Check printer will open Bluetooth selection again.';
+   result('Cannot reach the printer. No automatic retry. Switch it on, then use Check printer to select it again.');log(message);
+  }else{result(message);}
+ }
  finally{busy=false;controls();}
 }
 $('check').onclick=()=>locked(async p=>{displayStatus(await p.inspect());result('Printer checked. No print sent.');});
