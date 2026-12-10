@@ -63,14 +63,22 @@ try{
  await page.locator('.diagnostics summary').click();await page.locator('#simulate').click();await page.waitForFunction(()=>document.getElementById('result').textContent.includes('Simulation passed'));
  assert.equal(await page.evaluate(()=>fake.calls.length),0);
  await page.locator('#check').click();await page.waitForFunction(()=>document.getElementById('result').textContent.includes('Printer checked'));await ready();
- await page.locator('#print').click();await page.locator('#reviewDialog').waitFor({state:'visible'});await page.locator('#reviewDialog button[value=cancel]').click();await page.waitForFunction(()=>document.getElementById('result').textContent.includes('Cancelled'));
- assert.equal(await page.evaluate(()=>fake.calls.includes(12)),false);
- await page.locator('#print').click();await page.locator('#reviewDialog button[value=print]').click();await page.waitForFunction(()=>document.getElementById('result').textContent.includes('Image transferred'));
+ // One click is the deliberate print action. No review modal.
+ const paper=await page.locator('#preview').evaluate(el=>{const r=el.getBoundingClientRect(),parent=getComputedStyle(el.parentElement);return {w:r.width,h:r.height,background:parent.backgroundColor,border:parent.borderTopWidth,padding:parent.paddingTop};});
+ assert.ok(Math.abs(paper.w-192)<1&&Math.abs(paper.h-288)<1);assert.equal(paper.background,'rgba(0, 0, 0, 0)');assert.equal(paper.border,'0px');assert.equal(paper.padding,'0px');
+ await page.locator('#print').click();await page.waitForFunction(()=>document.getElementById('result').textContent.includes('Image transferred'));
  assert.equal(await page.evaluate(()=>fake.calls.filter(c=>c===12).length),1);
- assert.equal(await page.locator('#print').isDisabled(),true);
+ assert.equal(await page.locator('#reviewDialog').count(),0);
+ await page.waitForFunction(()=>!document.getElementById('print').disabled);
+ await page.locator('#print').click();await page.waitForFunction(()=>document.getElementById('result').textContent.includes('Allow the previous photo'));
+ assert.equal(await page.evaluate(()=>fake.calls.filter(c=>c===12).length),1);
+ // Advance only the simulated accepted timestamp; no wait and no real hardware.
+ await page.evaluate(()=>{const k='sprocket-web:pending:v2',p=JSON.parse(localStorage.getItem(k));p.acceptedAt=new Date(Date.now()-20000).toISOString();localStorage.setItem(k,JSON.stringify(p));});
+ await page.locator('#print').click();await page.waitForFunction(()=>document.getElementById('result').textContent.includes('Image transferred'));
+ assert.equal(await page.evaluate(()=>fake.calls.filter(c=>c===12).length),2);
  await page.reload();await page.locator('#recovery').waitFor({state:'visible'});
- await page.locator('#printed').click();await page.locator('#resolveConfirm').check();await page.locator('#resolveGo').click();await page.waitForFunction(()=>document.getElementById('result').textContent.includes('Previous print recorded'));
- await page.locator('#historyOpen').click();assert.match(await page.locator('#historyEntries').textContent(),/Printed/);await page.locator('#historyDialog button[value=cancel]').click();
+ await page.locator('#printed').click();await page.waitForFunction(()=>document.getElementById('result').textContent.includes('Previous print recorded'));
+ await page.locator('#historyOpen').click();assert.match(await page.locator('#historyEntries').textContent(),/Printed/);assert.match(await page.locator('#historyEntries').textContent(),/output unconfirmed/);await page.locator('#historyDialog button[value=cancel]').click();
  await page.locator('#printerOpen').click();await page.locator('#preset').click();await page.locator('#saveCal').click();await page.waitForFunction(()=>document.getElementById('deviceMessage').textContent.includes('saved'));
  await page.evaluate(()=>fake.device='printer-B');await page.locator('#addDevice').click();await page.waitForFunction(()=>document.getElementById('deviceList').selectedOptions[0]?.textContent.includes('printer-B'));assert.equal(await page.locator('#sx').inputValue(),'100');
  await page.locator('#deviceList').selectOption('printer-A');await page.locator('#useDevice').click();assert.equal(await page.locator('#sx').inputValue(),'96');
