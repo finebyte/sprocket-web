@@ -1,5 +1,5 @@
-const CACHE='sprocket-web-app-v1';
-const ASSETS=['./','./index.html','./manifest.webmanifest','./app/icon.svg','./app/style.css','./app/main.mjs','./app/image.mjs','./app/ble.mjs','./app/ledger.mjs','./experiments/dry-run/virtual.mjs','./experiments/live-print/guard.mjs'];
+const CACHE='sprocket-web-app-v4';
+const ASSETS=['./','./index.html','./manifest.webmanifest','./app/icon.svg','./app/style.css','./app/studio-main.mjs','./app/studio.css','./app/studio.mjs','./app/qr.mjs','./app/storage.mjs','./app/image.mjs','./app/ble.mjs','./app/ledger.mjs','./experiments/dry-run/virtual.mjs','./experiments/live-print/guard.mjs'];
 const urls=new Set(ASSETS.map(x=>new URL(x,self.registration.scope).href));
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(ASSETS))));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('sprocket-web-app-')&&k!==CACHE).map(k=>caches.delete(k))))));
