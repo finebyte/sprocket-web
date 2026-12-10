@@ -1,5 +1,5 @@
 import {sendPrint} from '../dry-run/virtual.mjs';
-import {readyCheck,reserveAttempt} from './guard.mjs';
+import {readyCheck,reserveAttempt,sessionSupported} from './guard.mjs?v=10';
 const SERVICE='6822d239-7b61-4718-bdc1-189221946209',TX='6822d239-7b61-4718-bdc1-de55b3f9051e',RX='6822d239-7b61-4718-bdc1-772fa9983658';
 const KEY='sprocket-web:first-physical-attempt:v1';
 const $=id=>document.getElementById(id), photo=$('photo'), layout=$('layout'), run=$('run'), rotate=$('rotate'), preview=$('preview'), log=$('log'), progress=$('progress');
@@ -41,6 +41,7 @@ async function session(device,input){
   const body=b.slice(1);
   if(body[0]===1){pending.reject(Error('Printer rejected command '+(body[1]??'unknown')+' code '+(body[2]??'unknown')));return;}
   if(body[0]!==pending.expected){pending.reject(Error('Unexpected response command '+body[0]));return;}
+  if(body[0]===13)append('PRINT_START response: length '+body.length+'; handle '+(body[1]??'missing')+' (job ID omitted)');
   pending.resolve(b.slice());
  };
  device.addEventListener('gattserverdisconnected',disconnect);
@@ -70,7 +71,7 @@ async function session(device,input){
   if(setup.length!==4||setup[0]!==37)throw Error('Unexpected session response shape; no print');
   const negotiated=setup[1]+256*setup[2],security=setup[3];
   append('Negotiated limit: '+negotiated+' bytes; security field: '+security);
-  const sessionSupported=negotiated===1000&&security===0;
+  const supported=sessionSupported(negotiated,security);
   async function status(tag,width=1){
    const b=await request([8,tag]);if(b.length!==width+2||b[1]!==tag)throw Error('Invalid status '+tag);
    return b[2]+(width===2?256*b[3]:0);
@@ -81,7 +82,7 @@ async function session(device,input){
    readyCheck(s);
   }
   await preflight();
-  if(!sessionSupported)throw Error('Read-only preflight complete; session variant requires review. No print.');
+  if(!supported)throw Error('Read-only preflight complete; session variant requires review. No print.');
   if(!window.confirm('Printer ready. Print exactly ONE copy of this preview? This uses your one experimental attempt. Ensure paper is loaded.')){append('Cancelled before print. No job sent.');return;}
   await preflight();
   reserveAttempt(localStorage,KEY);armed=true;showLock();startedAt=performance.now();
