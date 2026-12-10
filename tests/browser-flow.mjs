@@ -57,7 +57,7 @@ try{
  await page.locator('#qrOptions').waitFor({state:'hidden'});await page.locator('[data-kind=qr]').click();await page.locator('#qrText').fill('https://example.com');await ready();
  const pixels=await page.locator('#preview').evaluate(async img=>{await img.decode();const c=document.createElement('canvas');c.width=320;c.height=501;const x=c.getContext('2d');x.drawImage(img,0,0,320,501);return Array.from(x.getImageData(0,0,320,501).data);});
  assert.equal(jsQR(Uint8ClampedArray.from(pixels),320,501)?.data,'https://example.com');
- await page.locator('#saveTemplate').click().catch(async()=>{await page.locator('summary').filter({hasText:'Saved layouts'}).click();await page.locator('#saveTemplate').click();});
+ await page.locator('summary').filter({hasText:'Saved layouts'}).click();await page.locator('#saveTemplate').click();
  await page.locator('#templateName').fill('QR layout');await page.locator('#templateDialog button[value=save]').click();
  await page.locator('#download').click();
  await page.locator('.diagnostics summary').click();await page.locator('#simulate').click();await page.waitForFunction(()=>document.getElementById('result').textContent.includes('Simulation passed'));
