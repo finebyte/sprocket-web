@@ -1,4 +1,5 @@
 import {NEUTRAL,geometry} from './image.mjs';
+import {DIE_DEFAULT,dieGeometry} from './media.mjs';
 import {KEY,UNKNOWN,ACCEPTED,getAttempt,begin,accepted} from './ledger.mjs';
 const PROFILES='sprocket-web:printers:v1',LAST='sprocket-web:last-printer:v1',PENDING='sprocket-web:pending:v2',HISTORY='sprocket-web:history:v1',TEMPLATES='sprocket-web:templates:v1';
 function read(storage,key,fallback){const raw=storage.getItem(key);return raw===null?fallback:JSON.parse(raw);}
@@ -11,9 +12,14 @@ export function rememberPrinter(storage,id,name){
  const all=profiles(storage),p=profile(storage,id);p.name=String(name||'HP Sprocket 200').slice(0,80);
  save(storage,PROFILES,[...all.filter(x=>x.id!==id),p]);storage.setItem(LAST,id);return p;
 }
-export function saveCalibration(storage,id,enabled,cal){
+export function mediaCalibration(storage,id,media='standard'){
+ const p=profile(storage,id);return media==='standard'?p:p.mediaCal?.[media]??{enabled:false,cal:{...NEUTRAL}};
+}
+export function readDie(storage,media){return {...DIE_DEFAULT,...read(storage,'sprocket-web:die:'+media,{})};}
+export function saveDie(storage,media,die){dieGeometry(media,die);save(storage,'sprocket-web:die:'+media,die);}
+export function saveCalibration(storage,id,enabled,cal,media='standard'){
  geometry(640,1002,{cal});if(!id)throw Error('Select a printer before saving calibration');
- const p=profile(storage,id);save(storage,PROFILES,[...profiles(storage).filter(x=>x.id!==id),{...p,enabled:!!enabled,cal:{...cal}}]);
+ const p=profile(storage,id),correction={enabled:!!enabled,cal:{...cal}};if(!['standard','square','circle'].includes(media))throw Error('Invalid paper type');save(storage,PROFILES,[...profiles(storage).filter(x=>x.id!==id),media==='standard'?{...p,...correction}:{...p,mediaCal:{...p.mediaCal,[media]:correction}}]);
 }
 export function pending(storage){const state=getAttempt(storage);if(!state)return null;const meta=read(storage,PENDING,null);return {state,meta};}
 export function reserveJob(storage,{printerId,printerName,kind,bytes,now=new Date().toISOString(),id}){
@@ -42,8 +48,8 @@ export function templates(storage){return read(storage,TEMPLATES,[]);}
 export function saveTemplate(storage,name,s){
  name=String(name).trim().slice(0,50);if(!name)throw Error('Enter a template name');
  // Layout only. Never save QR content, label text, caption text, or photos.
- const {kind,count,border,gap,mode,labelW,labelH,captionSize,captionPosition,captionColor,labelColor}=s;
- const t={name,settings:{kind,count,border,gap,mode,labelW,labelH,captionSize,captionPosition,captionColor,labelColor}};
+ const {media,kind,count,border,gap,mode,labelW,labelH,captionSize,captionPosition,captionColor,labelColor}=s;
+ const t={name,settings:{media:media??'standard',kind,count,border,gap,mode,labelW,labelH,captionSize,captionPosition,captionColor,labelColor}};
  save(storage,TEMPLATES,[...templates(storage).filter(x=>x.name!==name),t].slice(-30));
 }
 export function deleteTemplate(storage,name){save(storage,TEMPLATES,templates(storage).filter(t=>t.name!==name));}
