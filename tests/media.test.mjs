@@ -1,0 +1,11 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {DIE_DEFAULT,dieGeometry,stickerComplete} from '../app/media.mjs';
+import {cells,DEFAULT} from '../app/studio.mjs';
+import {rememberPrinter,saveCalibration,mediaCalibration,saveDie,readDie} from '../app/storage.mjs';
+const storage=()=>{const m=new Map();return {getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,v),removeItem:k=>m.delete(k)}};
+test('two nominal 33mm shapes on one sheet with physical proportions',()=>{for(const type of ['square','circle']){const d=dieGeometry(type);assert.equal(d.length,2);for(const a of d){assert.ok(Math.abs(a.cut.w*50.8/640-33)<1e-8);assert.ok(Math.abs(a.cut.h*76.2/1002-33)<1e-8);assert.ok(a.bleed.x>=0&&a.bleed.y>=0&&a.bleed.x+a.bleed.w<=640&&a.bleed.y+a.bleed.h<=1002);assert.ok(a.content.w<=a.safe.w);}assert.equal(d[1].cut.y-d[0].cut.y,501);assert.deepEqual(cells({...DEFAULT,media:type}),d.map(a=>a.cut));}});
+test('circle quiet-zone square fits inside safe circle',()=>{const d=dieGeometry('circle')[0];assert.ok(Math.hypot(d.content.w/2*50.8/640,d.content.h/2*76.2/1002)<=14.5+1e-9);});
+test('reject overlapping or off-sheet bleed',()=>{for(const o of [{pitch:32},{x:5},{y:4},{bleed:3},{safe:17},{radius:20},{size:NaN}])assert.throws(()=>dieGeometry('square',o));});
+test('per-paper measurements and per-device media calibration remain independent',()=>{const s=storage();saveDie(s,'square',{...DIE_DEFAULT,x:25});assert.equal(readDie(s,'square').x,25);assert.equal(readDie(s,'circle').x,25.4);rememberPrinter(s,'a','A');rememberPrinter(s,'b','B');saveCalibration(s,'a',true,{sx:96,sy:97,dx:-.2,dy:-.6},'square');assert.equal(mediaCalibration(s,'a','square').cal.sx,96);assert.equal(mediaCalibration(s,'a','standard').cal.sx,100);assert.equal(mediaCalibration(s,'a','circle').cal.sx,100);assert.equal(mediaCalibration(s,'b','square').cal.sx,100);});
+test('empty and explicit blank slots are distinct',()=>{assert.equal(stickerComplete({}),false);assert.equal(stickerComplete({stickerType:'blank'}),true);assert.equal(stickerComplete({stickerType:'qr',stickerQR:'  '}),false);assert.equal(stickerComplete({stickerType:'text',stickerText:'Label'}),true);});
