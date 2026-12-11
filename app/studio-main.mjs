@@ -1,8 +1,9 @@
 import {NEUTRAL,SCAN_PROFILE,geometry} from './image.mjs';
-import {DEFAULT,EDIT,cells,renderSheet} from './studio.mjs';
+import {DEFAULT,EDIT,cells,renderSheet} from './studio.mjs?v=0.5.0';
+import {DIE_DEFAULT,dieGeometry,isPrecut,stickerType,stickerComplete} from './media.mjs';
 import {choosePrinter,openPrinter,isReady} from './ble.mjs';
 import {KEY,LOCK,ACCEPTED,UNKNOWN} from './ledger.mjs';
-import {profiles,lastPrinter,profile,rememberPrinter,saveCalibration,pending,reserveJob,markAccepted,history,resolveJob,templates,saveTemplate,deleteTemplate} from './storage.mjs';
+import {profiles,lastPrinter,profile,rememberPrinter,saveCalibration,mediaCalibration,readDie,saveDie,pending,reserveJob,markAccepted,history,resolveJob,templates,saveTemplate,deleteTemplate} from './storage.mjs?v=0.5.0';
 import {simulatePrint} from '../experiments/dry-run/virtual.mjs';
 const $=id=>document.getElementById(id), store=localStorage;
 let s={...DEFAULT},items=Array.from({length:4},()=>({file:null,edit:{...EDIT}})),slot=0;
@@ -16,14 +17,14 @@ const settledCandidate=p=>p?.state===ACCEPTED&&!!p.meta?.printerId;
 function storageOK(){try{const k='sprocket-web:storage-test';store.setItem(k,'1');store.removeItem(k);return true;}catch{return false;}}
 function hardwareOK(){return !!(navigator.bluetooth&&navigator.locks&&storageOK());}
 function currentProfile(){try{return selectedId?profile(store,selectedId):{enabled:false,cal:NEUTRAL};}catch{return {enabled:false,cal:NEUTRAL};}}
-const cal=()=>{const p=currentProfile();return p.enabled?p.cal:NEUTRAL;};
-function snapshot(){return {s:{...s},items:items.map(x=>({file:x.file,edit:{...x.edit}})),slot};}
+const cal=()=>{const p=selectedId?mediaCalibration(store,selectedId,s.media):{enabled:false,cal:NEUTRAL};return p.enabled?p.cal:NEUTRAL;};
+function snapshot(){return {s:{...s},items:items.map(x=>({...x,edit:{...x.edit}})),slot};}
 function checkpoint(){undo.push(snapshot());if(undo.length>40)undo.shift();redo=[];}
-function restore(a){s={...a.s};items=a.items.map(x=>({file:x.file,edit:{...x.edit}}));slot=a.slot;sync();render();}
+function restore(a){s={...a.s};items=a.items.map(x=>({...x,edit:{...x.edit}}));slot=a.slot;sync();render();}
 function change(fn){if(busy)return;checkpoint();fn();sync();render();}
 function restoreDirection(from,to){if(busy||!from.length)return;to.push(snapshot());restore(from.pop());}
 function controls(){
- const prev=attempt(),can=hardwareOK(),photoMode=s.kind==='photo'||s.kind==='collage';
+ const prev=attempt(),can=hardwareOK(),photoMode=isPrecut(s)?stickerType(items[slot])==='photo':s.kind==='photo'||s.kind==='collage';
  $('print').disabled=busy||!encoded?.complete||!!(prev&&!settledCandidate(prev))||!can;$('download').disabled=busy||!encoded?.complete;$('simulate').disabled=busy||!encoded?.complete;
  $('check').disabled=busy||!can;$('check').textContent=connectionLease?.session?.connected?'Refresh status':'Connect printer';$('disconnect').disabled=busy||!connectionLease?.session?.connected;$('printerOpen').disabled=busy;$('options').disabled=busy;$('choose').disabled=busy||!photoMode;$('photo').disabled=busy;
  for(const k of ['choose','left','right'])$(k).hidden=!photoMode;
@@ -40,34 +41,58 @@ function controls(){
  if(!can&&!busy)$('statusDetail').textContent='Live printing needs desktop Chrome, Bluetooth and persistent storage. Editing and simulation remain available.';
 }
 function sync(){
- const photoMode=s.kind==='photo'||s.kind==='collage',e=items[slot]?.edit??EDIT;
+ const pre=isPrecut(s),item=items[slot],photoMode=pre?stickerType(item)==='photo':s.kind==='photo'||s.kind==='collage',e=item?.edit??EDIT;
+ $('media').value=s.media;$('stickerOptions').hidden=!pre;$('kindGroup').hidden=pre;$('dieRadiusRow').hidden=s.media==='circle';
+ if(pre){$('stickerType').value=stickerType(item);$('stickerText').value=item.stickerText??'';$('stickerQR').value=item.stickerQR??'';$('stickerColor').value=item.stickerColor??'#000000';$('stickerTextRow').hidden=$('stickerColorRow').hidden=stickerType(item)!=='text';$('stickerQRRow').hidden=stickerType(item)!=='qr';for(const k of Object.keys(DIE_DEFAULT))$('die'+k[0].toUpperCase()+k.slice(1)).value=s.die[k];}
+ $('border').closest('.borderBlock').hidden=pre;
  for(const b of document.querySelectorAll('[data-kind]'))b.setAttribute('aria-pressed',String(b.dataset.kind===s.kind));
  for(const b of document.querySelectorAll('[data-border]'))b.setAttribute('aria-pressed',String(Number(b.dataset.border)===s.border));
- $('photoOptions').hidden=!photoMode;$('collageOptions').hidden=s.kind!=='collage';$('labelOptions').hidden=s.kind!=='labels';$('qrOptions').hidden=s.kind!=='qr';$('captionOptions').hidden=s.kind==='labels';$('gapRow').hidden=!['collage','labels'].includes(s.kind);$('captionPosition').disabled=s.kind==='qr';
+ $('photoOptions').hidden=!photoMode;$('collageOptions').hidden=pre||s.kind!=='collage';$('labelOptions').hidden=pre||s.kind!=='labels';$('qrOptions').hidden=pre||s.kind!=='qr';$('captionOptions').hidden=pre||s.kind==='labels';$('gapRow').hidden=pre||!['collage','labels'].includes(s.kind);$('captionPosition').disabled=s.kind==='qr';
  for(const k of ['count','border','gap','labelW','labelH','labelText','labelColor','qrText','caption','captionPosition','captionSize','captionColor'])$(k).value=s[k];
  $('borderValue').textContent=s.border+' mm';$('gapValue').textContent=s.gap+' mm';
  for(const k of ['zoom','brightness','contrast','saturation'])$(k).value=e[k];
  $('zoomValue').textContent=Math.round(e.zoom*100)+'%';
  for(const k of ['flipX','flipY','mono'])$(k).setAttribute('aria-pressed',String(e[k]));
- $('fit').setAttribute('aria-pressed',String(s.mode==='fit'));$('fill').setAttribute('aria-pressed',String(s.mode==='fill'));
+ $('fit').setAttribute('aria-pressed',String((pre?(item.mode??'fill'):s.mode)==='fit'));$('fill').setAttribute('aria-pressed',String((pre?(item.mode??'fill'):s.mode)==='fill'));
  $('slots').replaceChildren();
- if(s.kind==='collage')for(let i=0;i<s.count;i++){const b=document.createElement('button');b.type='button';b.textContent=(i+1)+' · '+(items[i].file?'Photo':'Empty');b.setAttribute('aria-pressed',String(slot===i));b.onclick=()=>{if(busy)return;slot=i;sync();controls();};$('slots').append(b);}
+ if(pre||s.kind==='collage')for(let i=0;i<(pre?2:s.count);i++){const b=document.createElement('button');b.type='button';b.textContent=pre?'Sticker '+(i+1)+' · '+stickerType(items[i]):(i+1)+' · '+(items[i].file?'Photo':'Empty');b.setAttribute('aria-pressed',String(slot===i));b.onclick=()=>{if(busy)return;slot=i;sync();controls();drawGuides(encoded?.dies);};$('slots').append(b);}
  try{$('capacity').textContent=cells(s).length+' labels fit on one sheet (nominal dimensions).';}catch(e){$('capacity').textContent=e.message;}
  $('emptyChoose').hidden=!photoMode;controls();
 }
 async function render(){
  clearTimeout(renderTimer);const n=++renderVersion;encoded=null;controls();
- if(s.kind==='photo'&&!items[0].file){$('preview').hidden=true;$('empty').hidden=false;$('drop').classList.remove('loaded');$('imageInfo').textContent='Drop, paste or choose a photo. No connection needed.';return;}
+ if(!isPrecut(s)&&s.kind==='photo'&&!items[0].file){$('preview').hidden=true;$('empty').hidden=false;$('drop').classList.remove('loaded');drawGuides(null);$('imageInfo').textContent='Drop, paste or choose a photo. No connection needed.';return;}
  $('imageInfo').textContent='Preparing preview…';
  try{const out=await renderSheet(items,s,cal());if(n!==renderVersion)return;
-  encoded=out;if(objectUrl)URL.revokeObjectURL(objectUrl);objectUrl=URL.createObjectURL(out.blob);$('preview').src=objectUrl;$('preview').hidden=false;$('empty').hidden=true;$('drop').classList.add('loaded');
+  encoded=out;if(objectUrl)URL.revokeObjectURL(objectUrl);objectUrl=URL.createObjectURL(out.blob);$('preview').src=objectUrl;$('preview').hidden=false;$('empty').hidden=true;$('drop').classList.add('loaded');drawGuides(out.dies);
   $('imageInfo').textContent=(out.complete?'Ready · ':'Add missing content · ')+Math.round(out.bytes.length/1024)+' KB · 640 × 1002 JPEG';
- }catch(e){if(n===renderVersion){$('imageInfo').textContent=errorText(e);$('preview').hidden=true;$('empty').hidden=false;}}
+ }catch(e){if(n===renderVersion){$('imageInfo').textContent=errorText(e);$('preview').hidden=true;$('empty').hidden=false;$('drop').classList.remove('loaded');drawGuides(null);}}
  finally{if(n===renderVersion)controls();}
 }
+function drawGuides(dies){
+ const svg=$('cutGuides');svg.replaceChildren();svg.hidden=!dies||!$('showGuides').checked;if(svg.hidden)return;
+ const ns='http://www.w3.org/2000/svg';
+ for(let i=0;i<dies.length;i++){
+  const d=dies[i];for(const [name,r] of [['cut',d.cut],['safe',d.safe]]){
+   const el=document.createElementNS(ns,s.media==='circle'?'ellipse':'rect');
+   const attrs=s.media==='circle'?{cx:r.x+r.w/2,cy:r.y+r.h/2,rx:r.w/2,ry:r.h/2}:{x:r.x,y:r.y,width:r.w,height:r.h,rx:name==='cut'?d.radiusX:Math.max(0,d.radiusX-s.die.safe*640/50.8),ry:name==='cut'?d.radiusY:Math.max(0,d.radiusY-s.die.safe*1002/76.2)};
+   for(const [k,v] of Object.entries(attrs))el.setAttribute(k,v);
+   el.setAttribute('class',name+(i===slot?' selected':''));svg.append(el);
+  }
+  if(!stickerComplete(items[i])){const t=document.createElementNS(ns,'text');t.setAttribute('x',d.cut.x+d.cut.w/2);t.setAttribute('y',d.cut.y+d.cut.h/2);t.textContent='Sticker '+(i+1);svg.append(t);}
+ }
+}
+function loadDie(media){try{return readDie(store,media);}catch{return {...DIE_DEFAULT};}}
+$('media').onchange=()=>{const media=$('media').value;change(()=>{s.media=media;s.die=loadDie(media);slot=0;});};
+$('stickerType').onchange=()=>{const v=$('stickerType').value;change(()=>{items[slot].stickerType=v;});};
+for(const k of ['stickerText','stickerQR','stickerColor'])$(k).onchange=()=>{const v=$(k).value;change(()=>{items[slot][k]=v;});};
+$('duplicateSticker').onclick=()=>change(()=>{items[1-slot]={...items[slot],edit:{...items[slot].edit}};});
+$('showGuides').onchange=()=>drawGuides(encoded?.dies);
+$('saveDie').onclick=()=>{try{const d=Object.fromEntries(Object.keys(DIE_DEFAULT).map(k=>{const v=$('die'+k[0].toUpperCase()+k.slice(1)).value;return [k,v.trim()===''?NaN:Number(v)];}));dieGeometry(s.media,d);saveDie(store,s.media,d);change(()=>{s.die=d;});$('dieMessage').textContent='Measurements saved for this paper type.';}catch(e){$('dieMessage').textContent=errorText(e);}};
+$('resetDie').onclick=()=>{try{saveDie(store,s.media,DIE_DEFAULT);change(()=>{s.die={...DIE_DEFAULT};});$('dieMessage').textContent='Provisional estimates restored.';}catch(e){$('dieMessage').textContent=errorText(e);}};
 function scheduleRender(){clearTimeout(renderTimer);encoded=null;++renderVersion;controls();renderTimer=setTimeout(render,80);}
 function selectFiles(files){const list=Array.from(files??[]).filter(f=>f.type.startsWith('image/')||/\.(jpe?g|png|webp|gif|bmp|heic|heif|avif)$/i.test(f.name));if(!list.length||busy)return;
- change(()=>{if(!['photo','collage'].includes(s.kind)){s.kind='photo';slot=0;}if(list.length>1&&s.kind==='photo'){s.kind='collage';s.count=Math.min(4,list.length);slot=0;}const count=s.kind==='photo'?1:s.count;for(let i=0;i<Math.min(list.length,count-slot);i++)items[slot+i]={file:list[i],edit:{...EDIT}};});
+ change(()=>{if(isPrecut(s)){for(let i=0;i<Math.min(list.length,2-slot);i++)items[slot+i]={file:list[i],edit:{...EDIT},stickerType:'photo'};return;}if(!(isPrecut(s)?stickerType(items[slot])==='photo':['photo','collage'].includes(s.kind))){s.kind='photo';slot=0;}if(list.length>1&&s.kind==='photo'){s.kind='collage';s.count=Math.min(4,list.length);slot=0;}const count=s.kind==='photo'?1:s.count;for(let i=0;i<Math.min(list.length,count-slot);i++)items[slot+i]={file:list[i],edit:{...EDIT}};});
 }
 $('choose').onclick=$('emptyChoose').onclick=()=>$('photo').click();$('photo').onchange=()=>{selectFiles($('photo').files);$('photo').value='';};
 $('drop').ondragover=e=>{e.preventDefault();if(!busy)$('drop').classList.add('over');};$('drop').ondragleave=()=>$('drop').classList.remove('over');$('drop').ondrop=e=>{e.preventDefault();$('drop').classList.remove('over');selectFiles(e.dataTransfer.files);};
@@ -79,7 +104,7 @@ for(const k of ['labelColor','captionPosition','captionColor'])$(k).onchange=()=
 for(const k of ['labelText','qrText','caption']){let editing=false;$(k).oninput=()=>{if(busy)return;if(!editing){checkpoint();editing=true;}s[k]=$(k).value;scheduleRender();};$(k).onblur=()=>{editing=false;};}
 for(const k of ['border','gap'])$(k).oninput=()=>{$(k+'Value').textContent=$(k).value+' mm';};
 function edit(fn){if(!items[slot]?.file||!['photo','collage'].includes(s.kind))return;change(()=>fn(items[slot].edit));}
-$('fit').onclick=()=>change(()=>{s.mode='fit';});$('fill').onclick=()=>change(()=>{s.mode='fill';});
+$('fit').onclick=()=>change(()=>{if(isPrecut(s))items[slot].mode='fit';else s.mode='fit';});$('fill').onclick=()=>change(()=>{if(isPrecut(s))items[slot].mode='fill';else s.mode='fill';});
 $('left').onclick=()=>edit(e=>{e.rotation=(e.rotation+270)%360;e.panX=e.panY=0;});$('right').onclick=()=>edit(e=>{e.rotation=(e.rotation+90)%360;e.panX=e.panY=0;});
 for(const k of ['zoom','brightness','contrast','saturation'])$(k).onchange=()=>{const v=Number($(k).value);edit(e=>{e[k]=v;});};
 $('zoom').oninput=()=>$('zoomValue').textContent=Math.round(Number($('zoom').value)*100)+'%';
@@ -89,7 +114,7 @@ $('undo').onclick=()=>restoreDirection(undo,redo);$('redo').onclick=()=>restoreD
 const clamp=v=>Math.max(-1,Math.min(1,v));
 const preview=$('preview');
 preview.onpointerdown=e=>{if(busy||!['photo','collage'].includes(s.kind))return;const r=preview.getBoundingClientRect(),x=(e.clientX-r.left)/r.width*640,y=(e.clientY-r.top)/r.height*1002;
- if(s.kind==='collage'){const hit=encoded?.rects.findIndex(a=>x>=a.x&&x<=a.x+a.w&&y>=a.y&&y<=a.y+a.h);if(hit>=0){slot=hit;sync();}}
+ if(isPrecut(s)||s.kind==='collage'){const hit=encoded?.rects.findIndex(a=>x>=a.x&&x<=a.x+a.w&&y>=a.y&&y<=a.y+a.h);if(hit>=0){slot=hit;sync();drawGuides(encoded?.dies);}}
  if(!items[slot]?.file)return;checkpoint();const p=items[slot].edit;drag={id:e.pointerId,x:e.clientX,y:e.clientY,px:p.panX,py:p.panY,w:r.width,h:r.height};preview.setPointerCapture(e.pointerId);};
 preview.onpointermove=e=>{if(!drag||drag.id!==e.pointerId||busy)return;const p=items[slot].edit;p.panX=clamp(drag.px+2*(e.clientX-drag.x)/drag.w);p.panY=clamp(drag.py+2*(e.clientY-drag.y)/drag.h);scheduleRender();};
 function endDrag(){if(!drag)return;drag=null;clearTimeout(renderTimer);sync();render();}
@@ -99,10 +124,10 @@ preview.onkeydown=e=>{if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includ
 function dialog(id){const d=$(id);return new Promise(resolve=>{d.returnValue='cancel';d.addEventListener('close',()=>resolve(d.returnValue),{once:true});d.showModal();});}
 function refreshTemplates(){const el=$('template');el.replaceChildren(new Option('Select a template',''));try{for(const t of templates(store))el.add(new Option(t.name,t.name));}catch(e){log(errorText(e));}}
 $('saveTemplate').onclick=async()=>{if(busy)return;$('templateName').value='';if(await dialog('templateDialog')!=='save')return;try{saveTemplate(store,$('templateName').value,s);refreshTemplates();result('Layout saved.');}catch(e){result(errorText(e));}};
-$('loadTemplate').onclick=()=>{try{const t=templates(store).find(t=>t.name===$('template').value);if(t)change(()=>{s={...s,...t.settings};slot=0;});}catch(e){result(errorText(e));}};
+$('loadTemplate').onclick=()=>{try{const t=templates(store).find(t=>t.name===$('template').value);if(t)change(()=>{s={...s,...t.settings};s.die=loadDie(s.media);slot=0;});}catch(e){result(errorText(e));}};
 $('deleteTemplate').onclick=()=>{try{if($('template').value){deleteTemplate(store,$('template').value);refreshTemplates();result('Template removed.');}}catch(e){result(errorText(e));}};
 $('download').onclick=()=>{if(!encoded?.complete||busy)return;const a=document.createElement('a');a.href=objectUrl;a.download='sprocket-'+s.kind+'.jpg';a.click();};
-function setCalForm(){const p=currentProfile();$('calEnabled').checked=p.enabled;for(const k of ['sx','sy','dx','dy'])$(k).value=p.cal[k];$('calPanel').disabled=!selectedId||busy;}
+function setCalForm(){const p=selectedId?mediaCalibration(store,selectedId,s.media):{enabled:false,cal:NEUTRAL};$('calLegend').textContent='Alignment correction · '+s.media+' paper';$('calEnabled').checked=p.enabled;for(const k of ['sx','sy','dx','dy'])$(k).value=p.cal[k];$('calPanel').disabled=!selectedId||busy;}
 function refreshDeviceList(){const el=$('deviceList');el.replaceChildren(new Option('Select a printer',''));try{for(const p of profiles(store))el.add(new Option(p.name+(permitted.some(d=>d.id===p.id)?'':' (permission needed)'),p.id));}catch(e){log(errorText(e));}el.value=selectedId??'';setCalForm();}
 async function refreshPermitted(){try{if(navigator.bluetooth?.getDevices)permitted=await navigator.bluetooth.getDevices();}catch{permitted=[];}}
 function setDevice(d){const changed=selectedId!==d.id;if(changed)stopConnection();needsReselect=false;device=d;selectedId=d.id;rememberPrinter(store,d.id,d.name);if(!permitted.some(x=>x.id===d.id))permitted.push(d);
@@ -112,7 +137,7 @@ $('printerOpen').onclick=async()=>{if(busy)return;await refreshPermitted();refre
 $('addDevice').onclick=async()=>{if(busy)return;try{setDevice(await choosePrinter());$('deviceMessage').textContent='Printer selected. Save its own alignment correction below.';}catch(e){$('deviceMessage').textContent=errorText(e);}};
 $('useDevice').onclick=()=>{try{const id=$('deviceList').value,d=permitted.find(x=>x.id===id);if(!d){$('deviceMessage').textContent='Permission needed. Use Find printer and select it again.';return;}setDevice(d);$('deviceMessage').textContent='Printer selected.';}catch(e){$('deviceMessage').textContent=errorText(e);}};
 $('preset').onclick=()=>{for(const k of ['sx','sy','dx','dy'])$(k).value=SCAN_PROFILE[k];$('calEnabled').checked=true;};$('resetCal').onclick=()=>{for(const k of ['sx','sy','dx','dy'])$(k).value=NEUTRAL[k];$('calEnabled').checked=false;};
-$('saveCal').onclick=()=>{try{const c=Object.fromEntries(['sx','sy','dx','dy'].map(k=>[k,$(k).value.trim()===''?NaN:Number($(k).value)]));saveCalibration(store,selectedId,$('calEnabled').checked,c);$('deviceMessage').textContent='Alignment correction saved for this printer.';render();}catch(e){$('deviceMessage').textContent=errorText(e);}};
+$('saveCal').onclick=()=>{try{const c=Object.fromEntries(['sx','sy','dx','dy'].map(k=>[k,$(k).value.trim()===''?NaN:Number($(k).value)]));saveCalibration(store,selectedId,$('calEnabled').checked,c,s.media);$('deviceMessage').textContent='Alignment correction saved for this printer.';render();}catch(e){$('deviceMessage').textContent=errorText(e);}};
 function displayStatus(st){$('printer').textContent=(device?.name||'Sprocket')+' · '+st.battery+'%';let msg=isReady(st)?'Ready':st.battery<30?'Charge printer':!st.supported?'Unsupported session':st.status===3||st.status===16?'Possible paper issue — check tray':st.job||st.jobs?'Printer has a job — wait':'Printer not ready — inspect status';$('statusDetail').textContent='Connected · '+msg+' · checked '+new Date().toLocaleTimeString();controls();}
 function progress(n,t){$('progress').hidden=false;$('progress').value=n/t;$('result').textContent='Sending image… '+Math.round(n/t*100)+'%';}
 function stopConnection(){
@@ -180,7 +205,7 @@ setInterval(()=>{
 },20000);
 window.addEventListener('pagehide',stopConnection);
 $('simulate').onclick=async()=>{if(busy||!encoded?.complete)return;const bytes=encoded.bytes;busy=true;controls();try{const r=await simulatePrint(bytes,{onProgress:progress});result(r.outcome==='simulated transfer complete'?'Simulation passed: '+r.received+' bytes matched exactly. No paper used.':'Simulation stopped: '+r.error);}catch(e){result(errorText(e));}finally{busy=false;controls();}};
-$('print').onclick=()=>{if(busy||!encoded?.complete||(attempt()&&!settledCandidate(attempt()))||!hardwareOK())return;const bytes=encoded.bytes,kind=s.kind;
+$('print').onclick=()=>{if(busy||!encoded?.complete||(attempt()&&!settledCandidate(attempt()))||!hardwareOK())return;const bytes=encoded.bytes,kind=isPrecut(s)?'pre-cut '+s.media:s.kind;
  locked(async p=>{
   const previous=attempt();
   if(previous&&!settledCandidate(previous))throw Error('Resolve the previous print first.');
