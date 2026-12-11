@@ -58,6 +58,21 @@ try{
  await page.locator('#qrOptions').waitFor({state:'hidden'});await page.locator('[data-kind=qr]').click();await page.locator('#qrText').fill('https://example.com');await ready();
  const pixels=await page.locator('#preview').evaluate(async img=>{await img.decode();const c=document.createElement('canvas');c.width=320;c.height=501;const x=c.getContext('2d');x.drawImage(img,0,0,320,501);return Array.from(x.getImageData(0,0,320,501).data);});
  assert.equal(jsQR(Uint8ClampedArray.from(pixels),320,501)?.data,'https://example.com');
+ // Pre-cut media: independently edit both slots; cut guides are never baked into JPEG.
+ await page.locator('#media').selectOption('circle');
+ await page.locator('#stickerType').selectOption('text');await page.locator('#stickerText').fill('Kitchen');
+ await page.locator('#slots button').nth(1).click();
+ await page.locator('#stickerType').selectOption('qr');await page.locator('#stickerQR').fill('https://example.com');await ready();
+ assert.equal(await page.locator('#cutGuides ellipse.cut').count(),2);assert.equal(await page.locator('#cutGuides').isVisible(),true);
+ const beforeGuide=await page.locator('#preview').getAttribute('src');
+ await page.locator('#showGuides').uncheck();assert.equal(await page.locator('#cutGuides').isVisible(),false);assert.equal(await page.locator('#preview').getAttribute('src'),beforeGuide);
+ await page.locator('#showGuides').check();
+ const cutPixels=await page.locator('#preview').evaluate(async img=>{await img.decode();const c=document.createElement('canvas');c.width=320;c.height=501;const x=c.getContext('2d');x.drawImage(img,0,0,320,501);return Array.from(x.getImageData(0,0,320,501).data);});
+ assert.equal(jsQR(Uint8ClampedArray.from(cutPixels),320,501)?.data,'https://example.com');
+ await page.locator('#media').selectOption('square');await ready();assert.equal(await page.locator('#cutGuides rect.cut').count(),2);
+ await page.locator('#slots button').nth(0).click();await page.locator('#stickerType').selectOption('photo');await page.locator('#photo').setInputFiles(file);
+ await page.locator('#duplicateSticker').click();await ready();assert.match(await page.locator('#slots button').nth(1).textContent(),/photo/);
+ await page.locator('#media').selectOption('standard');await ready();assert.equal(await page.locator('#cutGuides').isVisible(),false);
  await page.locator('summary').filter({hasText:'Saved layouts'}).click();await page.locator('#saveTemplate').click();
  await page.locator('#templateName').fill('QR layout');await page.locator('#templateDialog button[value=save]').click();
  await page.locator('#download').click();
